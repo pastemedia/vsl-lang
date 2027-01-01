@@ -1,0 +1,13 @@
+[package]
+name = "vsl-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+vsl-types = { path = "../vsl-types" }
+vsl-syntax = { path = "../vsl-syntax" }
+vsl-vir = { path = "../vsl-vir" }

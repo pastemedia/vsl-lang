@@ -1,0 +1,28 @@
+{
+  "name": "vsl-lang",
+  "displayName": "VSL — Video Styling Language",
+  "description": "Syntax highlighting, formatting, and LSP intelligence for Video Styling Language (.vsl)",
+  "version": "0.3.0",
+  "publisher": "pastemedia",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "activationEvents": ["onLanguage:vsl"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "vsl",
+        "aliases": ["VSL", "Video Styling Language"],
+        "extensions": [".vsl"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vsl",
+        "scopeName": "source.vsl",
+        "path": "./syntaxes/vsl.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+animate opacity {
+  0s: 0;
+  1.2s: 1 ease(out-cubic);
+}

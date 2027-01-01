@@ -1,0 +1,30 @@
+(* VSL — Video Styling Language v0.1–v0.3 Formal EBNF Grammar (G0 Frozen Subset) *)
+
+module      = [ version ], { import | rule | node } ;
+version     = "@version", NUMBER, ";" ;
+import      = "@import", STRING, "as", IDENT, ";" ;
+
+rule        = "rule", selector, "{", { declaration }, "}" ;
+selector    = IDENT | ".", IDENT | "#", IDENT ;
+
+node        = IDENT, IDENT, block ;
+block       = "{", { declaration | rule | node | track }, "}" ;
+declaration = IDENT, ":", values, ";" ;
+
+track       = "track", path, "{", key, { key }, "}" ;
+path        = IDENT, { ".", IDENT } ;
+key         = "key", time, ":", values, [ easing ], ";" ;
+easing      = "ease", "(", IDENT, ")" ;
+time        = NUMBER, TIME_UNIT ;
+
+values      = value, { [ "," ], value } ;
+value       = dimension | NUMBER | STRING | COLOR | function | path | IDENT ;
+dimension   = NUMBER, UNIT ;
+function    = IDENT, "(", [ values ], ")" ;
+
+TIME_UNIT   = "s" | "ms" | "f" ;
+UNIT        = "px" | "%" | "m" | "cm" | "mm" | "deg" | "rad" | "Hz" | TIME_UNIT ;
+COLOR       = "#", HEX_DIGITS ;
+NUMBER      = [ "-" ], DIGIT, { DIGIT }, [ ".", DIGIT, { DIGIT } ] ;
+IDENT       = ( LETTER | "_" ), { LETTER | DIGIT | "_" | "-" } ;
+STRING      = '"', { CHAR | ESCAPE }, '"' ;

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+target/
+*.vsl.lock.json
+*.vir
+*.vpack
+frames/

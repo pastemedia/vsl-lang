@@ -1,0 +1,131 @@
+"""FFmpeg video encoder and independent ffprobe QC inspector."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from typing import Any, Dict, Optional
+
+
+def encode_sequence(
+    frames_dir: Path,
+    out_path: Path,
+    *,
+    fps_num: int,
+    fps_den: int = 1,
+    fmt: str = "mp4",
+    codec: str = "h264",
+    audio_wav: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Encode PNG frame sequence (and optional WAV audio) using FFmpeg."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg binary not found in PATH.")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fps_str = f"{fps_num}/{fps_den}" if fps_den != 1 else str(fps_num)
+    pattern = str(frames_dir / "frame_%06d.png")
+
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-framerate", fps_str,
+        "-i", pattern,
+    ]
+    if audio_wav is not None and audio_wav.exists():
+        cmd += ["-i", str(audio_wav)]
+
+    if fmt == "webm" or codec == "vp9":
+        cmd += [
+            "-c:v", "libvpx-vp9",
+            "-pix_fmt", "yuv420p",
+            "-b:v", "0",
+            "-crf", "28",
+            "-colorspace", "bt709",
+            "-color_primaries", "bt709",
+            "-color_trc", "bt709",
+        ]
+        if audio_wav is not None and audio_wav.exists():
+            cmd += ["-c:a", "libopus", "-b:a", "128k"]
+    else:
+        cmd += [
+            "-c:v", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-crf", "18",
+            "-preset", "medium",
+            "-colorspace", "bt709",
+            "-color_primaries", "bt709",
+            "-color_trc", "bt709",
+            "-movflags", "+faststart",
+        ]
+        if audio_wav is not None and audio_wav.exists():
+            cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+
+    cmd += [str(out_path)]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"FFmpeg encoding failed (exit {res.returncode}):\n{res.stderr}")
+
+    qc = inspect_media(out_path)
+    return {"output": str(out_path), "qc": qc}
+
+
+def inspect_media(media_path: Path) -> Dict[str, Any]:
+    """Independent QC inspection via ffprobe (dimensions, duration, frame count, codec, color, audio)."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise RuntimeError("ffprobe binary not found in PATH.")
+    if not media_path.exists():
+        raise FileNotFoundError(f"Media file not found: {media_path}")
+
+    cmd = [
+        ffprobe,
+        "-v", "error",
+        "-show_format",
+        "-show_streams",
+        "-count_frames",
+        "-of", "json",
+        str(media_path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(f"ffprobe failed: {res.stderr}")
+
+    raw = json.loads(res.stdout)
+    streams = raw.get("streams", [])
+    fmt_info = raw.get("format", {})
+
+    vstream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    astream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+
+    report: Dict[str, Any] = {
+        "file": str(media_path),
+        "sizeBytes": int(fmt_info.get("size", media_path.stat().st_size)),
+        "formatName": fmt_info.get("format_name"),
+        "durationSeconds": float(fmt_info.get("duration", 0.0)),
+    }
+
+    if vstream:
+        report["video"] = {
+            "codec": vstream.get("codec_name"),
+            "width": int(vstream.get("width", 0)),
+            "height": int(vstream.get("height", 0)),
+            "pixFmt": vstream.get("pix_fmt"),
+            "rFrameRate": vstream.get("r_frame_rate"),
+            "nbReadFrames": int(vstream.get("nb_read_frames") or vstream.get("nb_frames") or 0),
+            "colorSpace": vstream.get("color_space"),
+            "colorPrimaries": vstream.get("color_primaries"),
+            "colorTransfer": vstream.get("color_transfer"),
+        }
+
+    if astream:
+        report["audio"] = {
+            "codec": astream.get("codec_name"),
+            "sampleRate": int(astream.get("sample_rate", 0)),
+            "channels": int(astream.get("channels", 0)),
+            "durationSeconds": float(astream.get("duration", 0.0)),
+        }
+
+    return report

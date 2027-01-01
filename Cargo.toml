@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vsl-types",
+    "crates/vsl-syntax",
+    "crates/vsl-vir",
+    "crates/vsl-sdk",
+    "crates/vsl-cli",
+]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+license = "MIT"

@@ -1,0 +1,47 @@
+@version 0.3;
+
+video journey {
+  size: 1920px 1080px;
+  fps: 24;
+  duration: 8s;
+
+  scene hillside {
+    start: 0s;
+    duration: 8s;
+    space: world-3d;
+
+    model village {
+      src: asset("village.glb");
+      position: vec3(0m, 0m, 0m);
+    }
+
+    model hero {
+      src: asset("hero.glb");
+      position: vec3(0m, 0m, 0m);
+      clip: "walk";
+    }
+
+    camera main {
+      position: vec3(0m, 1.6m, 6m);
+      target: hero;
+      focal-length: 35mm;
+      sensor-width: 36mm;
+      near: 0.05m;
+      far: 200m;
+    }
+
+    light sun {
+      kind: directional;
+      rotation: vec3(30deg, 25deg, 0deg);
+      intensity: 1;
+      color: #FFD4A0;
+    }
+
+    track main.position {
+      key 0s: vec3(0m, 1.6m, 6m);
+      key 8s: vec3(0m, 1.6m, 3m) ease(in-out-cubic);
+    }
+
+    active-camera: main;
+  }
+}

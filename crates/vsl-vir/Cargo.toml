@@ -1,0 +1,9 @@
+[package]
+name = "vsl-vir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vsl-types = { path = "../vsl-types" }
+vsl-syntax = { path = "../vsl-syntax" }

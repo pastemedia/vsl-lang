@@ -1,0 +1,18 @@
+{
+  "scopeName": "source.vsl",
+  "name": "VSL",
+  "patterns": [
+    { "name": "comment.line.double-slash.vsl", "match": "//.*$" },
+    { "name": "comment.block.vsl", "begin": "/\\*", "end": "\\*/" },
+    { "name": "keyword.control.directive.vsl", "match": "@(version|import)\\b" },
+    {
+      "name": "keyword.control.node.vsl",
+      "match": "\\b(video|scene|output|layer|group|rect|path|image|text|graphic|motion|clip|audio|mask|adjustment|transition|plane|camera|model|light|material|track|rule|key|as)\\b"
+    },
+    { "name": "support.function.vsl", "match": "\\b(asset|ease|ratio|vec3|rgb|rgba)(?=\\()" },
+    { "name": "constant.other.color.vsl", "match": "#[0-9A-Fa-f]{3,8}\\b" },
+    { "name": "constant.numeric.vsl", "match": "-?\\b[0-9]+(\\.[0-9]+)?(px|ms|cm|mm|deg|rad|Hz|s|m|f|%)?\\b" },
+    { "name": "string.quoted.double.vsl", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape.vsl", "match": "\\\\." }] },
+    { "name": "entity.other.attribute-name.vsl", "match": "\\b[a-z][a-z0-9-]*(?=\\s*:)" }
+  ]
+}

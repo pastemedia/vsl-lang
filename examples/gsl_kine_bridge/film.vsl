@@ -1,0 +1,33 @@
+@version 0.2;
+@import "brand.gsl" as brand;
+
+rule .caption {
+  font-family: "Inter";
+  font-size: 48px;
+  fill: brand.palette.ink;
+}
+
+video bridge_demo {
+  size: 1280px 720px;
+  fps: 30;
+  duration: 4s;
+  background: brand.palette.paper;
+
+  scene intro {
+    start: 0s;
+    duration: 4s;
+
+    text title {
+      class: "caption";
+      content: "GSL + Kine + VSL Bridge";
+      at: 80px 300px;
+      size: 1120px 120px;
+      align: center;
+    }
+
+    motion title_anim {
+      src: asset("intro.kine");
+      target: title;
+    }
+  }
+}

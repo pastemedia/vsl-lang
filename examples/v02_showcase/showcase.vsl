@@ -1,0 +1,142 @@
+@version 0.3;
+
+video showcase {
+  size: 960px 540px;
+  fps: 30;
+  duration: 6s;
+  seed: 2027;
+  background: #0D1117;
+  working-color: linear-srgb;
+
+  scene parallax_intro {
+    start: 0s;
+    duration: 3.5s;
+    space: parallax-2.5d;
+
+    camera cam {
+      at: 0px 0px;
+    }
+
+    plane backdrop {
+      depth: -0.4;
+      rect sky {
+        at: -120px 0px;
+        size: 1200px 540px;
+        fill: #131B2E;
+      }
+      path ridge {
+        at: -80px 260px;
+        d: "M 0 280 L 260 90 L 520 200 L 820 40 L 1160 280 Z";
+        fill: #1D2B4A;
+      }
+    }
+
+    plane foreground {
+      depth: 0.6;
+      rect accent {
+        at: 80px 160px;
+        size: 140px 8px;
+        fill: #FFC860;
+        radius: 4px;
+      }
+      text heading {
+        content: "VSL v0.2 — 2.5D Parallax & Vector Paths";
+        at: 80px 190px;
+        size: 800px 140px;
+        font-family: "Inter";
+        font-size: 46px;
+        font-weight: bold;
+        fill: white;
+      }
+      text subtitle {
+        content: "Cairo SVG paths • Linear-sRGB • Cinematic Warm Grade";
+        at: 80px 320px;
+        size: 800px 60px;
+        font-family: "Inter";
+        font-size: 24px;
+        fill: #FFC860;
+      }
+    }
+
+    adjustment warm_grade {
+      preset: cinematic-warm;
+      contrast: 1.06;
+      opacity: 0.85;
+    }
+
+    track cam.at {
+      key 0s: 0px 0px;
+      key 3s: 60px 0px ease(in-out-cubic);
+    }
+
+    track heading.opacity {
+      key 0s: 0;
+      key 0.8s: 1 ease(out-cubic);
+    }
+  }
+
+  scene world3d_dolly {
+    start: 2.5s;
+    duration: 3.5s;
+    space: world-3d;
+    background: #0B101B;
+
+    model pavilion {
+      src: asset("pavilion.glb");
+      position: vec3(-1.2m, 0m, 0m);
+    }
+
+    model monolith {
+      src: asset("monolith.glb");
+      position: vec3(1.1m, 0m, 0.4m);
+    }
+
+    camera main {
+      position: vec3(-1.2m, 1.8m, 6.2m);
+      target: monolith;
+      focal-length: 35mm;
+      sensor-width: 36mm;
+      near: 0.05m;
+      far: 200m;
+    }
+
+    light sun {
+      kind: directional;
+      rotation: vec3(35deg, 30deg, 0deg);
+      intensity: 1.15;
+      color: #FFD4A0;
+    }
+
+    text overlay_title {
+      content: "VSL v0.3 — Deterministic 3D Camera Dolly";
+      at: 60px 40px;
+      size: 840px 80px;
+      font-family: "Inter";
+      font-size: 34px;
+      font-weight: bold;
+      fill: white;
+    }
+
+    track main.position {
+      key 0s: vec3(-1.2m, 1.8m, 6.2m);
+      key 3.5s: vec3(0.8m, 1.6m, 3.6m) ease(in-out-cubic);
+    }
+
+    active-camera: main;
+  }
+
+  transition wipe {
+    kind: wipe-left;
+    from: parallax_intro;
+    to: world3d_dolly;
+    start: 2.5s;
+    duration: 1s;
+  }
+
+  output master {
+    format: mp4;
+    codec: h264;
+    color: rec709;
+    audio-rate: 48000Hz;
+  }
+}

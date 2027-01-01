@@ -1,0 +1,113 @@
+@version 0.1;
+
+video promo {
+  size: 1080px 1920px;
+  fps: 30;
+  duration: 10s;
+  seed: 2027;
+  background: #11151A;
+  working-color: linear-srgb;
+
+  scene opening {
+    start: 0s;
+    duration: 5s;
+
+    image press {
+      src: asset("assets/press.webp");
+      at: 0px 0px;
+      size: 1080px 1920px;
+      fit: cover;
+    }
+
+    rect scrim {
+      at: 0px 1240px;
+      size: 1080px 680px;
+      fill: #0B0E14;
+      opacity: 0.78;
+    }
+
+    rect accent {
+      at: 80px 1340px;
+      size: 200px 10px;
+      fill: #FFC860;
+      radius: 5px;
+    }
+
+    text headline {
+      content: "OMEGA OFFSET PRINTERS";
+      at: 80px 1400px;
+      size: 920px 220px;
+      font-family: "Inter";
+      font-size: 64px;
+      font-weight: bold;
+      fill: white;
+      opacity: 1;
+    }
+
+    text subline {
+      content: "Precision Offset & Digital Print — Imphal";
+      at: 80px 1580px;
+      size: 920px 100px;
+      font-family: "Inter";
+      font-size: 36px;
+      fill: #FFC860;
+      opacity: 1;
+    }
+
+    track headline.opacity {
+      key 0s: 0;
+      key 1s: 1 ease(out-cubic);
+    }
+
+    track subline.opacity {
+      key 0.4s: 0;
+      key 1.4s: 1 ease(out-cubic);
+    }
+  }
+
+  scene closing {
+    start: 5s;
+    duration: 5s;
+
+    rect badge {
+      at: 440px 640px;
+      size: 200px 10px;
+      fill: #FFC860;
+      radius: 5px;
+    }
+
+    text endcard {
+      content: "Print with confidence.";
+      at: 80px 720px;
+      size: 920px 280px;
+      font-family: "Inter";
+      font-size: 78px;
+      font-weight: bold;
+      align: center;
+      fill: white;
+    }
+
+    track endcard.opacity {
+      key 0s: 0;
+      key 0.5s: 1 ease(out-cubic);
+      key 4.5s: 1;
+      key 5s: 0;
+    }
+  }
+
+  audio chime {
+    src: asset("assets/chime.wav");
+    start: 0s;
+    duration: 10s;
+    gain: 0.7;
+    fade-in: 0.2s;
+    fade-out: 0.5s;
+  }
+
+  output master {
+    format: mp4;
+    codec: h264;
+    color: rec709;
+    audio-rate: 48000Hz;
+  }
+}

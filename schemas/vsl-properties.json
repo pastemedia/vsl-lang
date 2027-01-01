@@ -1,0 +1,1100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VSL Node and Property Registry",
+  "version": "0.3.0",
+  "easings": [
+    "linear",
+    "step",
+    "in-quad",
+    "out-quad",
+    "in-out-quad",
+    "in-cubic",
+    "out-cubic",
+    "in-out-cubic",
+    "in-sine",
+    "out-sine",
+    "in-out-sine",
+    "in-expo",
+    "out-expo"
+  ],
+  "nodes": {
+    "video": {
+      "role": "Project container and delivery timeline",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [
+        "scene",
+        "output",
+        "audio",
+        "transition"
+      ],
+      "properties": [
+        "size",
+        "fps",
+        "duration",
+        "seed",
+        "background",
+        "working-color",
+        "policy"
+      ]
+    },
+    "output": {
+      "role": "Delivery encoding profile",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "format",
+        "codec",
+        "color",
+        "audio-rate"
+      ]
+    },
+    "scene": {
+      "role": "Timed composition interval",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [
+        "layer",
+        "group",
+        "rect",
+        "path",
+        "image",
+        "text",
+        "graphic",
+        "motion",
+        "clip",
+        "audio",
+        "mask",
+        "adjustment",
+        "plane",
+        "camera",
+        "model",
+        "light",
+        "material",
+        "actor"
+      ],
+      "properties": [
+        "start",
+        "duration",
+        "background",
+        "space",
+        "active-camera",
+        "opacity",
+        "class"
+      ]
+    },
+    "layer": {
+      "role": "Compositing layer container",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [
+        "layer",
+        "group",
+        "rect",
+        "path",
+        "image",
+        "text",
+        "graphic"
+      ],
+      "properties": [
+        "at",
+        "size",
+        "opacity",
+        "rotation",
+        "scale",
+        "z-index",
+        "blend",
+        "clip-content",
+        "class"
+      ]
+    },
+    "group": {
+      "role": "Grouped transform container",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [
+        "group",
+        "rect",
+        "path",
+        "image",
+        "text",
+        "graphic"
+      ],
+      "properties": [
+        "at",
+        "size",
+        "opacity",
+        "rotation",
+        "scale",
+        "z-index",
+        "blend",
+        "clip-content",
+        "class"
+      ]
+    },
+    "rect": {
+      "role": "2D vector rectangle",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "at",
+        "size",
+        "fill",
+        "stroke",
+        "stroke-width",
+        "radius",
+        "opacity",
+        "rotation",
+        "scale",
+        "z-index",
+        "blend",
+        "class"
+      ]
+    },
+    "path": {
+      "role": "2D vector path",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "at",
+        "size",
+        "d",
+        "fill",
+        "stroke",
+        "stroke-width",
+        "opacity",
+        "rotation",
+        "scale",
+        "z-index",
+        "blend",
+        "class"
+      ]
+    },
+    "image": {
+      "role": "Raster image asset",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "src",
+        "at",
+        "size",
+        "fit",
+        "opacity",
+        "rotation",
+        "scale",
+        "z-index",
+        "blend",
+        "radius",
+        "class"
+      ]
+    },
+    "text": {
+      "role": "Shaped UTF-8 text block",
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "content",
+        "at",
+        "size",
+        "font-family",
+        "font-size",
+        "font-weight",
+        "fill",
+        "align",
+        "line-height",
+        "letter-spacing",
+        "opacity",
+        "rotation",
+        "scale",
+        "z-index",
+        "blend",
+        "class"
+      ]
+    },
+    "graphic": {
+      "role": "Imported GSL/GIR or SVG graphic",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "src",
+        "at",
+        "size",
+        "fit",
+        "opacity",
+        "rotation",
+        "scale",
+        "z-index",
+        "blend",
+        "class"
+      ]
+    },
+    "motion": {
+      "role": "External Kine/KineIR motion binding",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "src",
+        "target",
+        "start",
+        "duration",
+        "rate"
+      ]
+    },
+    "clip": {
+      "role": "Time-based video footage clip",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "src",
+        "at",
+        "size",
+        "fit",
+        "start",
+        "duration",
+        "trim-start",
+        "rate",
+        "opacity",
+        "z-index",
+        "blend",
+        "class"
+      ]
+    },
+    "audio": {
+      "role": "Timed audio track",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "src",
+        "start",
+        "duration",
+        "trim-start",
+        "gain",
+        "fade-in",
+        "fade-out"
+      ]
+    },
+    "mask": {
+      "role": "Non-destructive alpha mask",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "target",
+        "at",
+        "size",
+        "radius",
+        "opacity"
+      ]
+    },
+    "adjustment": {
+      "role": "Color/grade adjustment layer",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "preset",
+        "exposure",
+        "contrast",
+        "saturation",
+        "opacity",
+        "blend",
+        "class"
+      ]
+    },
+    "transition": {
+      "role": "Explicit scene-to-scene transition",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "kind",
+        "from",
+        "to",
+        "start",
+        "duration"
+      ]
+    },
+    "plane": {
+      "role": "2.5D parallax plane",
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "allowedChildren": [
+        "rect",
+        "image",
+        "text",
+        "graphic",
+        "group"
+      ],
+      "properties": [
+        "at",
+        "size",
+        "depth",
+        "opacity",
+        "z-index",
+        "class"
+      ]
+    },
+    "camera": {
+      "role": "2.5D or 3D camera",
+      "profile": "0.2",
+      "backend": "adapter-3d",
+      "allowedChildren": [],
+      "properties": [
+        "at",
+        "position",
+        "target",
+        "focal-length",
+        "sensor-width",
+        "near",
+        "far",
+        "rotation"
+      ]
+    },
+    "model": {
+      "role": "3D glTF/USD model asset",
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "allowedChildren": [],
+      "properties": [
+        "src",
+        "position",
+        "rotation",
+        "scale",
+        "clip",
+        "opacity"
+      ]
+    },
+    "light": {
+      "role": "3D scene light",
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "allowedChildren": [],
+      "properties": [
+        "kind",
+        "position",
+        "rotation",
+        "intensity",
+        "color"
+      ]
+    },
+    "material": {
+      "role": "3D surface material override",
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "allowedChildren": [],
+      "properties": [
+        "color",
+        "opacity"
+      ]
+    },
+    "actor": {
+      "role": "Persistent character with continuity metadata",
+      "profile": "0.3",
+      "backend": "cpu-2d",
+      "allowedChildren": [],
+      "properties": [
+        "identity",
+        "wardrobe",
+        "voice",
+        "pose",
+        "rig-revision",
+        "continuity",
+        "position",
+        "at",
+        "opacity"
+      ]
+    }
+  },
+  "properties": {
+    "size": {
+      "type": "raster_pair",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": [
+        1920.0,
+        1080.0
+      ],
+      "min": 0.0,
+      "description": "Width and height in delivery raster pixels."
+    },
+    "fps": {
+      "type": "fps",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": {
+        "num": 30,
+        "den": 1
+      },
+      "description": "Exact rational frame rate (e.g. 30 or ratio(30000, 1001))."
+    },
+    "duration": {
+      "type": "time",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "description": "Total duration in s, ms, or f."
+    },
+    "start": {
+      "type": "time",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": {
+        "num": 0,
+        "den": 1
+      },
+      "description": "Start time on parent timeline."
+    },
+    "seed": {
+      "type": "int",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 0,
+      "description": "Deterministic PRNG seed for reproducible evaluation."
+    },
+    "background": {
+      "type": "color",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "#000000",
+      "description": "Canvas or scene background color."
+    },
+    "working-color": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "linear-srgb",
+      "enum": [
+        "linear-srgb",
+        "srgb"
+      ],
+      "description": "Compositing working color space."
+    },
+    "at": {
+      "type": "raster_pair",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": [
+        0.0,
+        0.0
+      ],
+      "description": "Top-left position in screen raster pixels."
+    },
+    "opacity": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "description": "Layer opacity [0..1]."
+    },
+    "rotation": {
+      "type": "angle_or_vec3",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 0.0,
+      "description": "2D rotation angle (deg/rad) or 3D Euler vec3."
+    },
+    "scale": {
+      "type": "scalar_or_pair",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 1.0,
+      "description": "Uniform or X/Y scale factor."
+    },
+    "z-index": {
+      "type": "int",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 0,
+      "description": "Explicit compositing order within parent."
+    },
+    "blend": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "normal",
+      "enum": [
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+        "add"
+      ],
+      "description": "Compositing blend mode."
+    },
+    "class": {
+      "type": "string_or_ident",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "Style rule class name."
+    },
+    "clip-content": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "none",
+      "enum": [
+        "none",
+        "bounds"
+      ],
+      "description": "Clip child drawing to node bounds."
+    },
+    "fill": {
+      "type": "color",
+      "inheritable": true,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "#FFFFFF",
+      "description": "Fill color for text or vector shape."
+    },
+    "stroke": {
+      "type": "color",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "transparent",
+      "description": "Stroke color."
+    },
+    "stroke-width": {
+      "type": "raster_length",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 0.0,
+      "min": 0.0,
+      "description": "Stroke width in px."
+    },
+    "radius": {
+      "type": "raster_length",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 0.0,
+      "min": 0.0,
+      "description": "Corner radius for rect in px."
+    },
+    "d": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "SVG-like path data string."
+    },
+    "src": {
+      "type": "asset",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "description": "Hash-locked asset reference asset(\"...\")."
+    },
+    "fit": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "contain",
+      "enum": [
+        "contain",
+        "cover",
+        "fill",
+        "none"
+      ],
+      "description": "Media fit mode within target box."
+    },
+    "content": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "UTF-8 text string content."
+    },
+    "font-family": {
+      "type": "string",
+      "inheritable": true,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "Inter",
+      "description": "Font family name."
+    },
+    "font-size": {
+      "type": "raster_length",
+      "inheritable": true,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 48.0,
+      "min": 1.0,
+      "description": "Font size in px."
+    },
+    "font-weight": {
+      "type": "enum",
+      "inheritable": true,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "normal",
+      "enum": [
+        "normal",
+        "bold",
+        "light",
+        "medium",
+        "semibold"
+      ],
+      "description": "Font weight."
+    },
+    "align": {
+      "type": "enum",
+      "inheritable": true,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "left",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ],
+      "description": "Horizontal text alignment."
+    },
+    "line-height": {
+      "type": "scalar",
+      "inheritable": true,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 1.25,
+      "min": 0.5,
+      "description": "Line height multiplier."
+    },
+    "letter-spacing": {
+      "type": "raster_length",
+      "inheritable": true,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 0.0,
+      "description": "Additional tracking in px."
+    },
+    "format": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "mp4",
+      "enum": [
+        "mp4",
+        "webm",
+        "frames",
+        "wav"
+      ],
+      "description": "Delivery container format."
+    },
+    "codec": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "h264",
+      "enum": [
+        "h264",
+        "vp9",
+        "png",
+        "pcm"
+      ],
+      "description": "Video/audio codec."
+    },
+    "color": {
+      "type": "color_or_profile",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "rec709",
+      "description": "Output color profile (rec709/srgb) or light/material color."
+    },
+    "audio-rate": {
+      "type": "freq",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": 48000,
+      "description": "Audio sample rate in Hz."
+    },
+    "target": {
+      "type": "ref",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "description": "Target node reference."
+    },
+    "gain": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 4.0,
+      "description": "Linear audio gain."
+    },
+    "fade-in": {
+      "type": "time",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": {
+        "num": 0,
+        "den": 1
+      },
+      "description": "Audio fade-in duration."
+    },
+    "fade-out": {
+      "type": "time",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": {
+        "num": 0,
+        "den": 1
+      },
+      "description": "Audio fade-out duration."
+    },
+    "trim-start": {
+      "type": "time",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": {
+        "num": 0,
+        "den": 1
+      },
+      "description": "Source clip trim start."
+    },
+    "rate": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": 1.0,
+      "min": 0.05,
+      "max": 16.0,
+      "description": "Footage playback rate."
+    },
+    "kind": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": "crossfade",
+      "enum": [
+        "crossfade",
+        "slide-left",
+        "slide-up",
+        "wipe-left",
+        "zoom-in",
+        "directional",
+        "point",
+        "ambient",
+        "spot"
+      ],
+      "description": "Transition or light kind."
+    },
+    "from": {
+      "type": "ref",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "description": "Outgoing scene reference."
+    },
+    "to": {
+      "type": "ref",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "description": "Incoming scene reference."
+    },
+    "depth": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": 0.0,
+      "description": "2.5D parallax plane depth."
+    },
+    "preset": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": "none",
+      "enum": [
+        "none",
+        "cinematic-warm",
+        "noir",
+        "vivid",
+        "teal-orange"
+      ],
+      "description": "Color grade preset."
+    },
+    "exposure": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": 0.0,
+      "min": -3.0,
+      "max": 3.0,
+      "description": "Exposure offset in stops."
+    },
+    "contrast": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "description": "Contrast multiplier."
+    },
+    "saturation": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "description": "Saturation multiplier."
+    },
+    "policy": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.1",
+      "backend": "cpu-2d",
+      "default": "reject",
+      "enum": [
+        "reject",
+        "last-wins",
+        "additive"
+      ],
+      "description": "Track conflict resolution policy."
+    },
+    "space": {
+      "type": "enum",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "default": "screen-2d",
+      "enum": [
+        "screen-2d",
+        "parallax-2.5d",
+        "world-3d"
+      ],
+      "description": "Scene coordinate space."
+    },
+    "position": {
+      "type": "vec3",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "default": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "description": "3D world position vec3(x, y, z)."
+    },
+    "clip": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "default": "",
+      "description": "Animation clip name inside 3D model."
+    },
+    "focal-length": {
+      "type": "lens_length",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "default": 35.0,
+      "min": 1.0,
+      "description": "Camera lens focal length in mm."
+    },
+    "sensor-width": {
+      "type": "lens_length",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "default": 36.0,
+      "min": 1.0,
+      "description": "Camera sensor width in mm."
+    },
+    "near": {
+      "type": "world_distance",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "default": 0.05,
+      "min": 0.001,
+      "description": "Camera near clipping plane."
+    },
+    "far": {
+      "type": "world_distance",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "default": 200.0,
+      "min": 0.1,
+      "description": "Camera far clipping plane."
+    },
+    "intensity": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": true,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "default": 1.0,
+      "min": 0.0,
+      "description": "Relative exposure light intensity."
+    },
+    "identity": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "Persistent character identity ID."
+    },
+    "wardrobe": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "Character wardrobe identifier."
+    },
+    "voice": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "Authorized voice reference ID."
+    },
+    "pose": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "Explicit scene pose name."
+    },
+    "rig-revision": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "Pinned character rig revision."
+    },
+    "continuity": {
+      "type": "string",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "cpu-2d",
+      "default": "",
+      "description": "Explicit continuity snapshot reference."
+    },
+    "active-camera": {
+      "type": "ref",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "description": "Active 3D camera node."
+    }
+  }
+}

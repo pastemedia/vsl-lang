@@ -1,4 +1,4 @@
-# VSL — Video Styling Language (`v0.1.0`)
+# VSL — Video Styling Language (`v0.3.0`)
 
 **Style the scene. Direct the time. Render the film.**
 
