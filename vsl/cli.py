@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from . import __version__
+from .adapters import export_vir_to_kine_ir
 from .audio import mix_audio_tracks
 from .continuity import analyze_continuity
 from .encode import encode_sequence, inspect_media
@@ -122,6 +123,11 @@ def main(argv: list[str] | None = None) -> int:
     p_comp.add_argument("file", type=Path)
     p_comp.add_argument("--out", type=Path, required=True)
 
+    # vsl export-kine
+    p_ek = sub.add_parser("export-kine", help="Export VSL tracks as KineIR v1 JSON (pastemedia/kine-lang)")
+    p_ek.add_argument("file", type=Path)
+    p_ek.add_argument("--out", type=Path, required=True)
+
     # vsl preview
     p_prev = sub.add_parser("preview", help="Render a single deterministic preview frame")
     p_prev.add_argument("file", type=Path)
@@ -211,6 +217,18 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(vir, indent=2), encoding="utf-8")
         print(f"Compiled VIR -> {args.out} ({vir['project']['frameCount']} frames)")
+        return 0
+
+    if args.cmd == "export-kine":
+        vir, diags = compile_file(args.file, strict=True)
+        if diags.has_errors:
+            for d in diags.items:
+                print(d.format_human(), file=sys.stderr)
+            return 1
+        kine_ir = export_vir_to_kine_ir(vir)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(kine_ir, indent=2), encoding="utf-8")
+        print(f"Exported KineIR v1 -> {args.out} ({len(kine_ir['scenes'])} scenes, buildHash={kine_ir['buildHash'][:12]})")
         return 0
 
     if args.cmd == "preview":

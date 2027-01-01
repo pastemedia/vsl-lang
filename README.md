@@ -43,3 +43,9 @@ vsl inspect promo.mp4 --json
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Ecosystem Links
+
+- **Kine (`pastemedia/kine-lang`)**: https://github.com/pastemedia/kine-lang — Motion choreography language compiled to `KineIR v1` (`spec/kine-ir.schema.json`). See [docs/kine-integration.md](docs/kine-integration.md) for the bidirectional VSL ↔ `KineIR v1` bridge contract.
+- **GSL (`pastemedia/gsl-lang`)**: https://github.com/pastemedia/gsl-lang — Print-native declarative graphic composition language.
+
