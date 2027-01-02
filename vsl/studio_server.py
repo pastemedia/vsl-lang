@@ -24,29 +24,54 @@ STUDIO_HTML = """<!DOCTYPE html>
 <meta charset="utf-8">
 <title>VSL Studio — Video Styling Language IDE</title>
 <style>
-  body { margin:0; font-family: system-ui, sans-serif; background:#0d1117; color:#e6edf3; display:grid; grid-template-rows:48px 1fr; height:100vh; }
-  header { background:#161b22; border-bottom:1px solid #30363d; display:flex; align-items:center; justify-content:space-between; padding:0 16px; }
-  main { display:grid; grid-template-columns:1fr 1fr; height:100%; overflow:hidden; }
-  .pane { display:flex; flex-direction:column; border-right:1px solid #30363d; overflow:hidden; }
+  :root { color-scheme: dark; }
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0d1117; color:#e6edf3; display:grid; grid-template-rows:48px 1fr; height:100vh; }
+  header { background:#161b22; border-bottom:1px solid #30363d; display:flex; align-items:center; justify-content:space-between; padding:0 16px; gap:12px; }
+  header .actions { display:flex; gap:8px; align-items:center; }
+  main { display:grid; grid-template-columns:240px 1fr 1fr; height:100%; overflow:hidden; }
+  .pane { display:flex; flex-direction:column; border-right:1px solid #30363d; overflow:hidden; min-width:0; }
+  .pane-title { padding:8px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:#8b949e; background:#161b22; border-bottom:1px solid #30363d; }
+  #tree { flex:1; overflow:auto; padding:8px; font-size:12px; }
+  .tree-item { padding:4px 8px; border-radius:5px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tree-item:hover { background:#21262d; }
+  .tree-item.active { background:#1f6feb33; border:1px solid #388bfd66; }
+  .inspector { border-top:1px solid #30363d; padding:10px; background:#0d1117; display:flex; flex-direction:column; gap:6px; font-size:12px; }
+  .inspector label { display:flex; flex-direction:column; gap:3px; color:#8b949e; }
+  .inspector input { background:#161b22; color:#e6edf3; border:1px solid #30363d; border-radius:4px; padding:5px 7px; font-family:ui-monospace, monospace; font-size:12px; }
   textarea { flex:1; background:#0d1117; color:#c9d1d9; border:none; padding:14px; font-family:ui-monospace, monospace; font-size:13px; resize:none; outline:none; }
-  .toolbar { padding:8px 12px; background:#161b22; border-top:1px solid #30363d; display:flex; gap:8px; align-items:center; }
-  button { background:#238636; color:#fff; border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font-weight:600; }
+  .toolbar { padding:8px 12px; background:#161b22; border-top:1px solid #30363d; display:flex; gap:10px; align-items:center; font-size:12px; }
+  .toolbar input[type=range] { flex:1; }
+  button { background:#238636; color:#fff; border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font-weight:600; font-size:12px; }
   button.sec { background:#30363d; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
   .preview { flex:1; display:flex; align-items:center; justify-content:center; background:#010409; overflow:auto; padding:12px; }
   .preview img { max-width:100%; max-height:100%; border:1px solid #30363d; }
-  pre { height:160px; margin:0; padding:10px; overflow:auto; background:#161b22; border-top:1px solid #30363d; font-size:12px; }
+  pre { height:160px; margin:0; padding:10px; overflow:auto; background:#161b22; border-top:1px solid #30363d; font-size:11px; }
 </style>
 </head>
 <body>
 <header>
   <strong>VSL Studio <span style="opacity:.6">v0.3.0</span></strong>
-  <div>
+  <div class="actions">
+    <button id="undoBtn" class="sec" onclick="doUndo()" disabled>Undo</button>
     <button class="sec" onclick="doFormat()">Format</button>
     <button onclick="doPreview()">Compile &amp; Preview</button>
   </div>
 </header>
 <main>
   <div class="pane">
+    <div class="pane-title">Scenes &amp; Layers</div>
+    <div id="tree">Compile to inspect nodes.</div>
+    <div class="inspector">
+      <div class="pane-title" style="margin:-10px -10px 4px -10px;">Patch Inspector</div>
+      <div id="selTarget" style="color:#58a6ff;font-family:ui-monospace,monospace;">(select a node)</div>
+      <label>Property <input id="patchProp" value="fill"></label>
+      <label>Value <input id="patchVal" value="#FFC860"></label>
+      <button class="sec" onclick="doPatch()">Apply Patch (/api/patch)</button>
+    </div>
+  </div>
+  <div class="pane">
+    <div class="pane-title">Source (.vsl)</div>
     <textarea id="src">@version 0.1;
 
 video studio_demo {
@@ -84,28 +109,113 @@ video studio_demo {
 }
 </textarea>
     <div class="toolbar">
-      <label>Frame: <input id="frame" type="range" min="0" max="89" value="45" oninput="frameVal.textContent=this.value; doPreview();"></label>
+      <label for="frame">Frame:</label>
+      <input id="frame" type="range" min="0" max="89" value="45" oninput="frameVal.textContent=this.value; doPreview();">
       <span id="frameVal">45</span>
     </div>
   </div>
-  <div class="pane">
+  <div class="pane" style="border-right:none;">
+    <div class="pane-title">Preview &amp; Diagnostics</div>
     <div class="preview"><img id="img" alt="VSL Frame Preview"></div>
     <pre id="diag">Ready.</pre>
   </div>
 </main>
 <script>
+let lastHash = "";
+let selectedPath = "";
+let undoStack = [];
+
+function pushUndo(text) {
+  if (!undoStack.length || undoStack[undoStack.length - 1] !== text) {
+    undoStack.push(text);
+    if (undoStack.length > 30) undoStack.shift();
+    undoBtn.disabled = undoStack.length === 0;
+  }
+}
+
+async function doUndo() {
+  if (!undoStack.length) return;
+  src.value = undoStack.pop();
+  undoBtn.disabled = undoStack.length === 0;
+  await doPreview();
+}
+
+function renderTree(vir) {
+  tree.innerHTML = "";
+  const pid = vir?.project?.id || "video";
+  for (const scene of (vir?.scenes || [])) {
+    const sEl = document.createElement("div");
+    sEl.className = "tree-item";
+    sEl.textContent = "scene " + scene.name;
+    sEl.onclick = () => selectNode(pid + "/" + scene.name, sEl);
+    tree.appendChild(sEl);
+    for (const node of (scene.nodes || [])) {
+      addNodeItem(pid + "/" + scene.name, node, 1);
+    }
+  }
+}
+
+function addNodeItem(prefix, node, depth) {
+  const full = prefix + "/" + node.name;
+  const el = document.createElement("div");
+  el.className = "tree-item" + (selectedPath === full ? " active" : "");
+  el.style.paddingLeft = (8 + depth * 12) + "px";
+  el.textContent = node.kind + " " + node.name;
+  el.onclick = () => selectNode(full, el);
+  tree.appendChild(el);
+  for (const ch of (node.children || [])) {
+    addNodeItem(full, ch, depth + 1);
+  }
+}
+
+function selectNode(path, el) {
+  selectedPath = path;
+  selTarget.textContent = path;
+  for (const item of tree.querySelectorAll(".tree-item")) item.classList.remove("active");
+  el.classList.add("active");
+}
+
 async function doFormat() {
+  pushUndo(src.value);
   const r = await fetch('/api/format', {method:'POST', body: JSON.stringify({source: src.value})});
   const j = await r.json();
   if (j.formatted) src.value = j.formatted;
   diag.textContent = JSON.stringify(j, null, 2);
 }
+
+async function doPatch() {
+  if (!selectedPath) {
+    diag.textContent = "Select a scene or layer in the left tree first.";
+    return;
+  }
+  const prev = src.value;
+  const patch = {
+    expectedRevision: lastHash,
+    operations: [{op: "set", target: selectedPath, property: patchProp.value.trim(), value: patchVal.value}]
+  };
+  const r = await fetch('/api/patch', {method:'POST', body: JSON.stringify({source: src.value, patch})});
+  const j = await r.json();
+  if (j.ok && j.source) {
+    pushUndo(prev);
+    src.value = j.source;
+    lastHash = j.newRevision || lastHash;
+    await doPreview();
+  } else {
+    diag.textContent = JSON.stringify(j, null, 2);
+  }
+}
+
 async function doPreview() {
+  const cr = await fetch('/api/compile', {method:'POST', body: JSON.stringify({source: src.value})});
+  const cj = await cr.json();
+  if (cj.sourceHash) lastHash = cj.sourceHash;
+  if (cj.ok && cj.vir) renderTree(cj.vir);
+
   const r = await fetch('/api/preview', {method:'POST', body: JSON.stringify({source: src.value, frame: Number(frame.value)})});
   const j = await r.json();
   if (j.pngBase64) img.src = 'data:image/png;base64,' + j.pngBase64;
   if (j.frameCount) frame.max = Math.max(0, j.frameCount - 1);
-  diag.textContent = JSON.stringify({ok: j.ok, frameHash: j.frameHash, diagnostics: j.diagnostics}, null, 2);
+  diag.textContent = JSON.stringify({ok: j.ok, sourceHash: lastHash, frameHash: j.frameHash, capabilities: cj.capabilities, diagnostics: j.diagnostics}, null, 2);
 }
 doPreview();
 </script>

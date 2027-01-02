@@ -207,14 +207,57 @@ def render_world3d_pass(
     proj = _perspective(focal_mm, sensor_mm, w / max(1.0, float(h)), near, far)
     vp = proj @ view
 
-    # Collect shaded triangles across all models for painter's depth sort
-    draw_list: List[Tuple[float, List[Tuple[float, float]], Tuple[int, int, int, int]]] = []
+    # Linearize light color before shading (IEC 61966-2-1 approximation)
+    light_col_lin = np.power(np.clip(light_col, 0.0, 1.0), 2.2)
+
+    # Per-pixel RGBA framebuffer and depth z-buffer (replaces painter's sort)
+    color_buf = np.zeros((h, w, 4), dtype=np.uint8)
+    z_buf = np.full((h, w), np.inf, dtype=np.float32)
 
     palette = [
         np.array([0.28, 0.56, 0.88]),
         np.array([0.92, 0.68, 0.28]),
         np.array([0.36, 0.78, 0.60]),
     ]
+
+    def _rasterize_tri(
+        p0: Tuple[float, float, float],
+        p1: Tuple[float, float, float],
+        p2: Tuple[float, float, float],
+        rgba: Tuple[int, int, int, int],
+    ) -> None:
+        x0, y0, z0 = p0
+        x1, y1, z1 = p1
+        x2, y2, z2 = p2
+        area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+        # Backface culling / degenerate guard
+        if abs(area) < 1e-6:
+            return
+        min_x = max(0, int(math.floor(min(x0, x1, x2))))
+        max_x = min(w - 1, int(math.ceil(max(x0, x1, x2))))
+        min_y = max(0, int(math.floor(min(y0, y1, y2))))
+        max_y = min(h - 1, int(math.ceil(max(y0, y1, y2))))
+        if min_x > max_x or min_y > max_y:
+            return
+
+        xs = np.arange(min_x, max_x + 1, dtype=np.float32) + 0.5
+        ys = np.arange(min_y, max_y + 1, dtype=np.float32) + 0.5
+        gx, gy = np.meshgrid(xs, ys)
+        inv_area = 1.0 / area
+        w0 = ((x1 - gx) * (y2 - gy) - (y1 - gy) * (x2 - gx)) * inv_area
+        w1 = ((x2 - gx) * (y0 - gy) - (y2 - gy) * (x0 - gx)) * inv_area
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= 0.0) & (w1 >= 0.0) & (w2 >= 0.0)
+        if not np.any(inside):
+            return
+        z_interp = w0 * z0 + w1 * z1 + w2 * z2
+        sub_z = z_buf[min_y : max_y + 1, min_x : max_x + 1]
+        closer = inside & (z_interp < sub_z)
+        if not np.any(closer):
+            return
+        sub_z[closer] = z_interp[closer]
+        sub_c = color_buf[min_y : max_y + 1, min_x : max_x + 1]
+        sub_c[closer] = rgba
 
     model_idx = 0
     for n in nodes:
@@ -243,7 +286,7 @@ def render_world3d_pass(
 
         verts, tris = mesh
         world_verts = verts + pos
-        base_col = palette[model_idx % len(palette)]
+        base_col_lin = np.power(palette[model_idx % len(palette)], 2.2)
         model_idx += 1
 
         # Transform all vertices to clip space
@@ -256,24 +299,17 @@ def render_world3d_pass(
             if c0[3] <= near or c1[3] <= near or c2[3] <= near:
                 continue
             ndc0, ndc1, ndc2 = c0[:3] / c0[3], c1[:3] / c1[3], c2[:3] / c2[3]
-            pts = [
-                ((ndc0[0] * 0.5 + 0.5) * w, (0.5 - ndc0[1] * 0.5) * h),
-                ((ndc1[0] * 0.5 + 0.5) * w, (0.5 - ndc1[1] * 0.5) * h),
-                ((ndc2[0] * 0.5 + 0.5) * w, (0.5 - ndc2[1] * 0.5) * h),
-            ]
-            # Face normal & Lambertian diffuse shading
+            p0 = (float((ndc0[0] * 0.5 + 0.5) * w), float((0.5 - ndc0[1] * 0.5) * h), float(ndc0[2]))
+            p1 = (float((ndc1[0] * 0.5 + 0.5) * w), float((0.5 - ndc1[1] * 0.5) * h), float(ndc1[2]))
+            p2 = (float((ndc2[0] * 0.5 + 0.5) * w), float((0.5 - ndc2[1] * 0.5) * h), float(ndc2[2]))
+            # Face normal & linear-space Lambertian shading
             e1 = world_verts[i1] - world_verts[i0]
             e2 = world_verts[i2] - world_verts[i0]
             normal = _normalize(np.cross(e1, e2))
             ndotl = max(0.0, float(np.dot(normal, light_dir)))
-            shade = np.clip(base_col * (0.28 + 0.72 * ndotl * light_int) * light_col, 0.0, 1.0)
-            rgba = (int(shade[0] * 255), int(shade[1] * 255), int(shade[2] * 255), 255)
-            avg_z = float((ndc0[2] + ndc1[2] + ndc2[2]) / 3.0)
-            draw_list.append((avg_z, pts, rgba))
+            shade_lin = np.clip(base_col_lin * (0.18 + 0.82 * ndotl * light_int) * light_col_lin, 0.0, 1.0)
+            shade_srgb = np.power(shade_lin, 1.0 / 2.2)
+            rgba = (int(round(shade_srgb[0] * 255)), int(round(shade_srgb[1] * 255)), int(round(shade_srgb[2] * 255)), 255)
+            _rasterize_tri(p0, p1, p2, rgba)
 
-    # Draw far-to-near
-    draw_list.sort(key=lambda item: item[0], reverse=True)
-    for _, pts, rgba in draw_list:
-        draw.polygon(pts, fill=rgba, outline=(255, 255, 255, 70))
-
-    return layer
+    return Image.fromarray(color_buf, mode="RGBA")

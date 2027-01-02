@@ -1,0 +1,80 @@
+{
+  "irVersion": 1,
+  "project": {
+    "name": "EcosystemGolden",
+    "version": 1,
+    "canvas": [
+      1080,
+      1920
+    ],
+    "fps": [
+      30,
+      1
+    ],
+    "seed": 2027,
+    "safeZone": "vertical-safe"
+  },
+  "scenes": [
+    {
+      "id": "intro",
+      "bind": ".intro",
+      "trigger": null,
+      "start": {
+        "n": "0",
+        "d": "1"
+      },
+      "end": {
+        "n": "4",
+        "d": "1"
+      },
+      "duration": {
+        "n": "4",
+        "d": "1"
+      },
+      "effects": [
+        {
+          "id": "intro.poster.opacity.0",
+          "selector": "#poster",
+          "start": {
+            "n": "0",
+            "d": "1"
+          },
+          "duration": {
+            "n": "1",
+            "d": "1"
+          },
+          "iterations": 1,
+          "easing": {
+            "kind": "bezier",
+            "css": "cubic-bezier(0.16, 1.0, 0.3, 1.0)",
+            "points": [
+              0.16,
+              1.0,
+              0.3,
+              1.0
+            ]
+          },
+          "keyframes": [
+            {
+              "offset": 0,
+              "style": {
+                "opacity": "0"
+              }
+            },
+            {
+              "offset": 1,
+              "style": {
+                "opacity": "1"
+              }
+            }
+          ],
+          "fill": "both",
+          "direction": "normal",
+          "reducedMotion": "instant"
+        }
+      ]
+    }
+  ],
+  "timelines": [],
+  "buildHash": "22a91cea0ed751421d249e98833f27f85bd3a5cd41d6fdac83a479d7e7d46b83"
+}

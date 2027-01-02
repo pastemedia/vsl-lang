@@ -1,0 +1,27 @@
+@version 0.2;
+
+video ecosystem_golden {
+  size: 1080px 1920px;
+  fps: 30;
+  duration: 4s;
+  seed: 2027;
+  background: #11151A;
+  working-color: linear-srgb;
+
+  scene intro {
+    start: 0s;
+    duration: 4s;
+
+    graphic poster {
+      src: asset("poster.gir");
+      at: 80px 200px;
+      size: 920px 1300px;
+      fit: contain;
+    }
+
+    motion poster {
+      src: asset("intro.kine.ir.json");
+      target: poster;
+    }
+  }
+}

@@ -18,11 +18,33 @@ def _rat_to_samples(d: Dict[str, Any], sample_rate: int) -> int:
     return int(round(frac * sample_rate))
 
 
+def analyze_loudness_samples(samples: Any) -> Dict[str, float]:
+    """Compute peak dBFS, RMS dBFS, and approximate integrated LUFS for stereo float32 samples."""
+    import math
+
+    if len(samples) == 0:
+        return {"peak": 0.0, "peakDb": -120.0, "rms": 0.0, "rmsDb": -120.0, "lufsApprox": -120.0}
+    peak = float(np.max(np.abs(samples)))
+    rms = float(np.sqrt(np.mean(np.square(samples))))
+    peak_db = 20.0 * math.log10(peak) if peak > 1e-6 else -120.0
+    rms_db = 20.0 * math.log10(rms) if rms > 1e-6 else -120.0
+    # Stereo sum power offset approximation aligned with BS.1770 (-0.691 dB weighting bias)
+    lufs_approx = rms_db - 0.691
+    return {
+        "peak": round(peak, 4),
+        "peakDb": round(peak_db, 2),
+        "rms": round(rms, 4),
+        "rmsDb": round(rms_db, 2),
+        "lufsApprox": round(lufs_approx, 2),
+    }
+
+
 def mix_audio_tracks(
     vir: Dict[str, Any],
     base_dir: Path,
     out_wav: Path,
     diags: Optional[DiagnosticBag] = None,
+    target_lufs: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     """Mix all VIR audio tracks into a 16-bit stereo WAV at the declared audio-rate."""
     tracks = vir.get("audio", [])
@@ -103,11 +125,20 @@ def mix_audio_tracks(
             mix[start_idx:end_idx] += arr[: end_idx - start_idx]
             mixed_count += 1
 
-    peak = float(np.max(np.abs(mix))) if len(mix) else 0.0
+    loudness_before = analyze_loudness_samples(mix)
+    normalized = False
+    if target_lufs is not None and loudness_before["rms"] > 1e-6:
+        gain_db = float(target_lufs) - loudness_before["lufsApprox"]
+        mix = mix * (10.0 ** (gain_db / 20.0))
+        normalized = True
+
+    loudness = analyze_loudness_samples(mix)
+    peak = loudness["peak"]
     clipped = peak > 1.0
     if clipped:
         diags.warning("VSL-AUDIO-003", f"Audio mix peak ({peak:.3f}) exceeded 0 dBFS; clamped to prevent wrap-around.")
         mix = np.clip(mix, -1.0, 1.0)
+        loudness = analyze_loudness_samples(mix)
 
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     pcm = np.rint(mix * 32767.0).astype(np.int16)
@@ -122,7 +153,11 @@ def mix_audio_tracks(
         "sampleRate": sample_rate,
         "channels": 2,
         "samples": total_samples,
-        "peak": round(peak, 4),
+        "peak": loudness["peak"],
+        "peakDb": loudness["peakDb"],
+        "rmsDb": loudness["rmsDb"],
+        "lufsApprox": loudness["lufsApprox"],
+        "normalized": normalized,
         "clipped": clipped,
         "tracksMixed": mixed_count,
     }

@@ -193,7 +193,26 @@ def export_vir_to_kine_ir(vir: Dict[str, Any]) -> Dict[str, Any]:
                 continue
             prop = str(tr.get("property", "opacity"))
             node_name = str(tr.get("node", "node"))
-            last_easing = rev_map.get(str(keys[-1].get("easing", "linear")), "linear")
+            raw_last = str(keys[-1].get("easing", "linear")).strip()
+            raw_lower = raw_last.lower()
+            easing_obj: Dict[str, Any]
+            if raw_lower.startswith("cubic-bezier(") and raw_lower.endswith(")"):
+                pts_str = raw_lower[len("cubic-bezier(") : -1].split(",")
+                if len(pts_str) == 4:
+                    try:
+                        pts = [float(p.strip()) for p in pts_str]
+                        easing_obj = {
+                            "kind": "bezier",
+                            "css": f"cubic-bezier({pts[0]}, {pts[1]}, {pts[2]}, {pts[3]})",
+                            "points": pts,
+                        }
+                    except ValueError:
+                        easing_obj = {"kind": "css", "css": "linear"}
+                else:
+                    easing_obj = {"kind": "css", "css": "linear"}
+            else:
+                last_easing = rev_map.get(raw_lower, "linear")
+                easing_obj = {"kind": "css", "css": last_easing}
             kfs: List[Dict[str, Any]] = []
             for k in keys:
                 tk = _parse_kine_rational(k.get("time", {"num": 0, "den": 1}))
@@ -208,7 +227,7 @@ def export_vir_to_kine_ir(vir: Dict[str, Any]) -> Dict[str, Any]:
                 "start": {"n": str(t0.numerator), "d": str(t0.denominator)},
                 "duration": {"n": str(dur.numerator), "d": str(dur.denominator)},
                 "iterations": 1,
-                "easing": {"kind": "css", "css": last_easing},
+                "easing": easing_obj,
                 "keyframes": kfs,
                 "fill": "both",
                 "direction": "normal",

@@ -4,6 +4,15 @@ use vsl_syntax::{parse_source, BlockNode};
 use vsl_types::Rational;
 
 #[derive(Debug, Clone)]
+pub struct SceneSummary {
+    pub name: String,
+    pub start_seconds: f64,
+    pub duration_seconds: f64,
+    pub node_count: usize,
+    pub track_count: usize,
+}
+
+#[derive(Debug, Clone)]
 pub struct VirSummary {
     pub vsl_version: String,
     pub project_id: String,
@@ -15,6 +24,7 @@ pub struct VirSummary {
     pub scene_count: usize,
     pub node_count: usize,
     pub track_count: usize,
+    pub scenes: Vec<SceneSummary>,
 }
 
 fn parse_px(raw: &str) -> Option<i64> {
@@ -99,7 +109,31 @@ pub fn compile_summary(source: &str) -> Result<VirSummary, String> {
         }
     }
 
-    let scene_count = video.children.iter().filter(|c| c.kind == "scene").count();
+    let mut scenes = Vec::new();
+    for child in &video.children {
+        if child.kind != "scene" {
+            continue;
+        }
+        let mut s_start = 0.0f64;
+        let mut s_dur = 0.0f64;
+        for d in &child.declarations {
+            if d.name == "start" && !d.values.is_empty() {
+                if let Some(v) = parse_seconds(&d.values[0], fps) { s_start = v; }
+            }
+            if d.name == "duration" && !d.values.is_empty() {
+                if let Some(v) = parse_seconds(&d.values[0], fps) { s_dur = v; }
+            }
+        }
+        scenes.push(SceneSummary {
+            name: child.name.clone(),
+            start_seconds: s_start,
+            duration_seconds: s_dur,
+            node_count: child.children.iter().map(count_nodes).sum(),
+            track_count: count_tracks(child),
+        });
+    }
+
+    let scene_count = scenes.len();
     let node_count = count_nodes(video);
     let track_count = count_tracks(video);
     let frame_count = if duration_s > 0.0 {
@@ -119,6 +153,7 @@ pub fn compile_summary(source: &str) -> Result<VirSummary, String> {
         scene_count,
         node_count,
         track_count,
+        scenes,
     })
 }
 
@@ -139,8 +174,22 @@ fn escape_json(raw: &str) -> String {
 }
 
 pub fn to_vir_json(summary: &VirSummary) -> String {
+    let scenes_json: Vec<String> = summary
+        .scenes
+        .iter()
+        .map(|s| {
+            format!(
+                "{{\"name\":\"{}\",\"startSeconds\":{:.6},\"durationSeconds\":{:.6},\"nodeCount\":{},\"trackCount\":{}}}",
+                escape_json(&s.name),
+                s.start_seconds,
+                s.duration_seconds,
+                s.node_count,
+                s.track_count
+            )
+        })
+        .collect();
     format!(
-        "{{\"virVersion\":\"0.1\",\"vslVersion\":\"{}\",\"project\":{{\"id\":\"{}\",\"width\":{},\"height\":{},\"fps\":{{\"num\":{},\"den\":{}}},\"durationSeconds\":{:.6},\"frameCount\":{},\"sceneCount\":{},\"nodeCount\":{},\"trackCount\":{}}}}}",
+        "{{\"virVersion\":\"0.1\",\"vslVersion\":\"{}\",\"project\":{{\"id\":\"{}\",\"width\":{},\"height\":{},\"fps\":{{\"num\":{},\"den\":{}}},\"durationSeconds\":{:.6},\"frameCount\":{},\"sceneCount\":{},\"nodeCount\":{},\"trackCount\":{}}},\"scenes\":[{}]}}",
         escape_json(&summary.vsl_version),
         escape_json(&summary.project_id),
         summary.width,
@@ -151,7 +200,8 @@ pub fn to_vir_json(summary: &VirSummary) -> String {
         summary.frame_count,
         summary.scene_count,
         summary.node_count,
-        summary.track_count
+        summary.track_count,
+        scenes_json.join(",")
     )
 }
 
@@ -161,7 +211,7 @@ mod tests {
 
     #[test]
     fn compiles_basic_promo_to_vir_json() {
-        let src = "@version 0.3; video promo { size: 1080px 1920px; fps: 24; duration: 5s; scene opening { track a.opacity { key 0s: 0; key 1s: 1; } } scene closing { } }";
+        let src = "@version 0.3; video promo { size: 1080px 1920px; fps: 24; duration: 5s; scene opening { start: 0s; duration: 2s; track a.opacity { key 0s: 0; key 1s: 1; } } scene closing { start: 2s; duration: 3s; } }";
         let sum = compile_summary(src).expect("should compile");
         assert_eq!(sum.project_id, "promo");
         assert_eq!(sum.width, 1080);
@@ -170,14 +220,16 @@ mod tests {
         assert_eq!(sum.track_count, 1);
         assert_eq!(sum.fps.num, 24);
         assert_eq!(sum.frame_count, 120);
+        assert_eq!(sum.scenes[0].name, "opening");
+        assert_eq!(sum.scenes[1].start_seconds, 2.0);
         let json = to_vir_json(&sum);
         assert!(json.contains("\"sceneCount\":2"));
-        assert!(json.contains("\"frameCount\":120"));
+        assert!(json.contains("\"scenes\":["));
     }
 
     #[test]
     fn handles_ntsc_ratio_fps_and_ignores_comments() {
-        let src = "// scene fake comment\n@version 0.3; video ntsc { fps: ratio(30000, 1001); duration: 10s; scene s1 { } }";
+        let src = "// scene fake comment\n@version 0.3; video ntsc { fps: ratio(30000, 1001); duration: 10s; scene s1 { start: 0s; duration: 10s; } }";
         let sum = compile_summary(src).expect("should compile");
         assert_eq!(sum.fps.num, 30000);
         assert_eq!(sum.fps.den, 1001);
@@ -198,6 +250,7 @@ mod tests {
             scene_count: 1,
             node_count: 2,
             track_count: 0,
+            scenes: vec![],
         };
         let json = to_vir_json(&sum);
         assert!(json.contains("\"promo\\\"\\\\test\\n\""));

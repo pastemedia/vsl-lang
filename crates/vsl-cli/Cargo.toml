@@ -5,4 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+vsl-syntax = { path = "../vsl-syntax" }
 vsl-vir = { path = "../vsl-vir" }

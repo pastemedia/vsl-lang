@@ -6,6 +6,15 @@ on:
   pull_request:
 
 jobs:
+  python-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e .
+      - run: python3 -m unittest tests/test_security_audit.py tests/test_kine_interop.py tests/test_v03_upgrades.py tests/test_ecosystem_golden.py -v
   python-conformance:
     runs-on: ubuntu-latest
     steps:
