@@ -10,6 +10,7 @@ import tempfile
 
 from . import __version__
 from .adapters import export_vir_to_kine_ir
+from .audit import build_contact_sheet
 from .audio import mix_audio_tracks
 from .continuity import analyze_continuity
 from .encode import encode_sequence, inspect_media
@@ -17,6 +18,7 @@ from .formatter import format_source
 from .lsp import run_stdio_lsp
 from .package import create_lockfile, pack_vpack
 from .patch import apply_patch_text
+from .presets import get_template, list_templates
 from .registry import export_registry_schema
 from .render_cpu import CpuReferenceRenderer
 from .semantics import compile_file
@@ -100,8 +102,15 @@ def main(argv: list[str] | None = None) -> int:
 
     # vsl init
     p_init = sub.add_parser("init", help="Initialize a new VSL project from template")
-    p_init.add_argument("--template", default="vertical-promo", choices=["vertical-promo"])
+    p_init.add_argument("--template", default="vertical-promo", choices=list_templates())
     p_init.add_argument("--out", default="film.vsl")
+
+    # vsl audit
+    p_audit = sub.add_parser("audit", help="Render labeled visual audit contact sheet PNG")
+    p_audit.add_argument("file", type=Path)
+    p_audit.add_argument("--out", type=Path, required=True)
+    p_audit.add_argument("--cols", type=int, default=4)
+    p_audit.add_argument("--thumb-width", type=int, default=360)
 
     # vsl check
     p_check = sub.add_parser("check", help="Parse and validate a VSL file")
@@ -178,8 +187,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "init":
         out = Path(args.out)
-        out.write_text(VERTICAL_PROMO_TEMPLATE, encoding="utf-8")
+        out.write_text(get_template(args.template), encoding="utf-8")
         print(f"Created {out} ({args.template})")
+        return 0
+
+    if args.cmd == "audit":
+        vir, diags = compile_file(args.file, strict=True)
+        if diags.has_errors:
+            for d in diags.items:
+                print(d.format_human(), file=sys.stderr)
+            return 1
+        report = build_contact_sheet(vir, args.file.parent, args.out, cols=args.cols, thumb_width=args.thumb_width, diags=diags)
+        print(json.dumps(report, indent=2))
         return 0
 
     if args.cmd == "check":

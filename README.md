@@ -46,6 +46,13 @@ python3 -m unittest discover -s tests -v
 
 ## Ecosystem Links
 
-- **Kine (`pastemedia/kine-lang`)**: https://github.com/pastemedia/kine-lang — Motion choreography language compiled to `KineIR v1` (`spec/kine-ir.schema.json`). See [docs/kine-integration.md](docs/kine-integration.md) for the bidirectional VSL ↔ `KineIR v1` bridge contract.
-- **GSL (`pastemedia/gsl-lang`)**: https://github.com/pastemedia/gsl-lang — Print-native declarative graphic composition language.
+- **Kine (`pastemedia/kine-lang`)**: https://github.com/pastemedia/kine-lang — Motion choreography language compiled to `KineIR v1` (`spec/kine-ir.schema.json`). See [docs/kine-integration.md](docs/kine-integration.md) for the bidirectional VSL ↔ `KineIR v1` bridge contract (`vsl export-kine`).
+- **GSL (`pastemedia/gsl-lang`)**: https://github.com/pastemedia/gsl-lang — Print-native declarative graphic composition language compiled to `GIR v0.2` (`schemas/gir.schema.json`). See [docs/gsl-integration.md](docs/gsl-integration.md) for explicit physical-to-raster mapping (ADR-004).
+
+## Install Extras
+
+- `pip install -e .` — Zero-dependency core (lexer, parser, formatter, semantics, VIR, patch, `.vpack`, LSP, `export-kine`, continuity, schema).
+- `pip install -e '.[render]'` — Adds `Pillow` and `numpy` for CPU rendering, `vsl audit` contact sheets, and audio mixing.
+- `pip install -e '.[all]'` — Adds `pycairo` for Cairo SVG `path` rendering.
+
 

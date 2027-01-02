@@ -102,3 +102,31 @@ def load_font(family: str, size_px: float, weight: str = "normal") -> Tuple[Imag
                 continue
 
     return ImageFont.load_default(), False
+
+
+SCRIPT_CANDIDATE_FONTS: Dict[str, Tuple[str, ...]] = {
+    "latin": ("Inter", "DejaVu Sans", "Noto Sans"),
+    "bengali": ("Noto Sans Bengali", "Lohit Bengali", "FreeSans"),
+    "devanagari": ("Noto Sans Devanagari", "Lohit Devanagari", "FreeSans"),
+    "meitei-mayek": ("Noto Sans Meetei Mayek", "Meetei Mayek", "Eeyek Unicode"),
+}
+
+
+def check_script_support() -> Dict[str, object]:
+    """Report HarfBuzz/RAQM shaping status and installed font candidates per Master Plan §13."""
+    raqm_ok = has_raqm()
+    scripts: Dict[str, Dict[str, object]] = {}
+    for script, candidates in SCRIPT_CANDIDATE_FONTS.items():
+        found = None
+        for fam in candidates:
+            fp = find_font_path(fam, "normal")
+            if fp is not None:
+                found = str(fp)
+                break
+        scripts[script] = {
+            "available": found is not None,
+            "fontPath": found,
+            "shapingReady": (found is not None) and (raqm_ok or script == "latin"),
+        }
+    return {"raqm": raqm_ok, "scripts": scripts}
+

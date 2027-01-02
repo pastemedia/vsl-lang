@@ -17,7 +17,10 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import cairo
+try:
+    import cairo  # type: ignore[import-not-found]
+except ImportError:
+    cairo = None  # type: ignore[assignment]
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -500,6 +503,13 @@ class CpuReferenceRenderer:
         if kind == "path":
             d_str = str(props.get("d", ""))
             if not d_str:
+                return canvas
+            if cairo is None:
+                self.diags.warning(
+                    "VSL-PATH-002",
+                    f"pycairo is not installed; skipping SVG path node '{node['id']}'. Install `vsl-lang[svg]`.",
+                    related_target=node["id"],
+                )
                 return canvas
             fill_c = _color_dict_to_rgba8(props.get("fill"), (255, 255, 255, 255))
             stroke_c = _color_dict_to_rgba8(props.get("stroke"), (0, 0, 0, 0))

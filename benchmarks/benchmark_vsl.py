@@ -1,13 +1,14 @@
-"""Measured VSL vs HTML/CSS/JS vs JSON Scene Graph authoring & compile benchmark (Spec §8)."""
+"""Multi-scenario VSL vs HTML/CSS/JS vs JSON Scene Graph benchmark (Spec §8)."""
 
 from __future__ import annotations
 
 import json
 import re
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from vsl.patch import apply_patch_text, sha256_text
+from vsl.presets import get_template
 from vsl.semantics import compile_source
 
 
@@ -119,6 +120,35 @@ JSON_SCENE_GRAPH = json.dumps({
 }, indent=2)
 
 
+def _bench_source(name: str, src: str) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    vir, diags = compile_source(src, strict=True)
+    compile_ms = (time.perf_counter() - t0) * 1000.0
+    return {
+        "scenario": name,
+        "bytes": len(src.encode("utf-8")),
+        "lines": len(src.splitlines()),
+        "tokens": _approx_tokens(src),
+        "compileMs": round(compile_ms, 3),
+        "compileOk": not diags.has_errors,
+        "frameCount": vir["project"]["frameCount"],
+    }
+
+
+def _make_dialogue_storyboard(shots: int = 10) -> str:
+    scenes: List[str] = []
+    for i in range(shots):
+        speaker = "A" if i % 2 == 0 else "B"
+        scenes.append(
+            f'  scene shot_{i + 1} {{\n'
+            f'    start: {i * 2}s;\n'
+            f'    duration: 2s;\n'
+            f'    text line_{i + 1} {{ content: "Speaker {speaker}: Line {i + 1}"; at: 120px 880px; size: 1680px 120px; font-family: "Inter"; font-size: 46px; fill: white; }}\n'
+            f'  }}'
+        )
+    return "@version 0.1;\n\nvideo storyboard10 {\n  size: 1920px 1080px;\n  fps: 24;\n  duration: 20s;\n  background: #11151A;\n\n" + "\n\n".join(scenes) + "\n}\n"
+
+
 def run_benchmark() -> Dict[str, Any]:
     t0 = time.perf_counter()
     vir, diags = compile_source(VSL_PROMO, strict=True)
@@ -155,6 +185,11 @@ def run_benchmark() -> Dict[str, Any]:
         "vslPatchMs": round(patch_ms, 3),
         "vslPatchOk": patch_res["ok"],
         "vslPatchBytes": len(json.dumps(patch_payload).encode("utf-8")),
+        "scenarios": [
+            _bench_source("15s-vertical-promo", VSL_PROMO),
+            _bench_source("30s-explainer", get_template("explainer-30s")),
+            _bench_source("10-shot-dialogue-storyboard", _make_dialogue_storyboard(10)),
+        ],
     }
 
 

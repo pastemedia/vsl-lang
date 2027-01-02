@@ -10,43 +10,113 @@ from typing import Any, Dict, List, Optional, Tuple
 from .types import Color, FrameRate
 
 
-def apply_easing(t: float, easing: str) -> float:
-    """Evaluate easing function on normalized segment progress t in [0, 1]."""
+def _cubic_bezier(x1: float, y1: float, x2: float, y2: float, x: float) -> float:
+    """Solve parametric cubic-bezier(x1, y1, x2, y2) for y at progress x in [0, 1]."""
+    x = max(0.0, min(1.0, x))
+    if x <= 0.0 or x >= 1.0:
+        return x
+    cx = 3.0 * x1
+    bx = 3.0 * (x2 - x1) - cx
+    ax = 1.0 - cx - bx
+    cy = 3.0 * y1
+    by = 3.0 * (y2 - y1) - cy
+    ay = 1.0 - cy - by
+
+    def sample_x(t: float) -> float:
+        return ((ax * t + bx) * t + cx) * t
+
+    def sample_y(t: float) -> float:
+        return ((ay * t + by) * t + cy) * t
+
+    def deriv_x(t: float) -> float:
+        return (3.0 * ax * t + 2.0 * bx) * t + cx
+
+    # Newton-Raphson with bounded bisection fallback
+    lo, hi, t = 0.0, 1.0, x
+    for _ in range(8):
+        err = sample_x(t) - x
+        if abs(err) < 1e-6:
+            return sample_y(t)
+        dx = deriv_x(t)
+        if abs(dx) < 1e-6:
+            break
+        t -= err / dx
+        if t < lo or t > hi:
+            break
+    for _ in range(16):
+        mid = 0.5 * (lo + hi)
+        if sample_x(mid) < x:
+            lo = mid
+        else:
+            hi = mid
+    return sample_y(0.5 * (lo + hi))
+
+
+def apply_easing(t: float, easing: Any) -> float:
+    """Evaluate easing function on normalized segment progress t in [0, 1].
+
+    Supports named presets, `cubic-bezier(x1, y1, x2, y2)` strings, and KineIR easing dicts.
+    """
     t = max(0.0, min(1.0, t))
-    if easing == "linear":
+    if isinstance(easing, dict):
+        pts = easing.get("points")
+        if isinstance(pts, (list, tuple)) and len(pts) == 4:
+            return _cubic_bezier(float(pts[0]), float(pts[1]), float(pts[2]), float(pts[3]), t)
+        easing = easing.get("css") or easing.get("kind") or "linear"
+
+    name = str(easing).strip().lower()
+    if name.startswith("cubic-bezier(") and name.endswith(")"):
+        inner = name[len("cubic-bezier(") : -1]
+        parts = [p.strip() for p in inner.split(",")]
+        if len(parts) == 4:
+            try:
+                return _cubic_bezier(float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]), t)
+            except ValueError:
+                return t
+    if name in ("linear",):
         return t
-    if easing == "step":
+    if name in ("step", "step-end"):
         return 1.0 if t >= 1.0 else 0.0
-    if easing == "in-quad":
+    if name == "step-start":
+        return 0.0 if t <= 0.0 else 1.0
+    if name == "in-quad":
         return t * t
-    if easing == "out-quad":
+    if name == "out-quad":
         return 1.0 - (1.0 - t) * (1.0 - t)
-    if easing == "in-out-quad":
+    if name == "in-out-quad":
         return 2 * t * t if t < 0.5 else 1.0 - ((-2 * t + 2) ** 2) / 2.0
-    if easing == "in-cubic":
+    if name in ("in-cubic", "ease-in"):
         return t * t * t
-    if easing == "out-cubic":
+    if name in ("out-cubic", "ease-out"):
         return 1.0 - ((1.0 - t) ** 3)
-    if easing == "in-out-cubic":
+    if name in ("in-out-cubic", "ease-in-out", "ease"):
         return 4 * t * t * t if t < 0.5 else 1.0 - ((-2 * t + 2) ** 3) / 2.0
-    if easing == "in-sine":
+    if name == "in-sine":
         return 1.0 - math.cos((t * math.pi) / 2.0)
-    if easing == "out-sine":
+    if name == "out-sine":
         return math.sin((t * math.pi) / 2.0)
-    if easing == "in-out-sine":
+    if name == "in-out-sine":
         return -(math.cos(math.pi * t) - 1.0) / 2.0
-    if easing == "in-expo":
+    if name == "in-expo":
         return 0.0 if t == 0.0 else 2.0 ** (10.0 * t - 10.0)
-    if easing == "out-expo":
+    if name == "out-expo":
         return 1.0 if t == 1.0 else 1.0 - (2.0 ** (-10.0 * t))
     return t
 
 
-def _interpolate_value(a: Any, b: Any, u: float, working_color: str = "linear-srgb") -> Any:
+def interpolate_angle_shortest(a_deg: float, b_deg: float, u: float) -> float:
+    """Interpolate two angles in degrees along the shortest arc."""
+    delta = ((b_deg - a_deg + 180.0) % 360.0) - 180.0
+    return a_deg + delta * u
+
+
+def _interpolate_value(a: Any, b: Any, u: float, working_color: str = "linear-srgb", prop: str = "") -> Any:
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        if prop in ("rotate", "rotation", "angle"):
+            return interpolate_angle_shortest(float(a), float(b), u)
         return a + (b - a) * u
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
-        return [_interpolate_value(x, y, u, working_color) for x, y in zip(a, b)]
+        return [_interpolate_value(x, y, u, working_color, prop=prop) for x, y in zip(a, b)]
     if isinstance(a, dict) and isinstance(b, dict):
         if a.get("kind") == "color" and b.get("kind") == "color":
             ca = Color(a["r"], a["g"], a["b"], a["a"])
@@ -63,6 +133,14 @@ def _interpolate_value(a: Any, b: Any, u: float, working_color: str = "linear-sr
                 ca.a + (cb.a - ca.a) * u,
             ).to_dict()
         if a.get("kind") == "vec3" and b.get("kind") == "vec3":
+            if prop in ("rotation", "rotate"):
+                return {
+                    "kind": "vec3",
+                    "x": interpolate_angle_shortest(float(a["x"]), float(b["x"]), u),
+                    "y": interpolate_angle_shortest(float(a["y"]), float(b["y"]), u),
+                    "z": interpolate_angle_shortest(float(a["z"]), float(b["z"]), u),
+                    "unit": a.get("unit", "deg"),
+                }
             return {
                 "kind": "vec3",
                 "x": a["x"] + (b["x"] - a["x"]) * u,
@@ -79,6 +157,7 @@ def evaluate_track(track: Dict[str, Any], local_time: Fraction, working_color: s
     keys = track.get("keys", [])
     if not keys:
         return None
+    prop = str(track.get("property", ""))
 
     first_t = Fraction(keys[0]["time"]["num"], keys[0]["time"]["den"])
     if local_time <= first_t:
@@ -98,17 +177,55 @@ def evaluate_track(track: Dict[str, Any], local_time: Fraction, working_color: s
             # Easing on destination key controls segment arriving at it (Spec §4.5)
             easing = keys[i + 1].get("easing", "linear")
             u = apply_easing(raw_t, easing)
-            return _interpolate_value(keys[i]["value"], keys[i + 1]["value"], u, working_color)
+            return _interpolate_value(keys[i]["value"], keys[i + 1]["value"], u, working_color, prop=prop)
 
     return keys[-1]["value"]
 
 
-def _apply_override_tree(nodes: List[Dict[str, Any]], node_name: str, prop: str, value: Any) -> None:
-    for n in nodes:
-        if n["name"] == node_name:
-            n["properties"][prop] = value
-        if n.get("children"):
-            _apply_override_tree(n["children"], node_name, prop, value)
+def _apply_override_tree(nodes: List[Dict[str, Any]], node_target: str, prop: str, value: Any) -> bool:
+    """Apply animated property override by scoped path (`group/node` or `id`) or unique leaf name."""
+    if "/" in node_target:
+        parts = [p for p in node_target.split("/") if p]
+        cur_list = nodes
+        found: Optional[Dict[str, Any]] = None
+        for part in parts:
+            found = next((n for n in cur_list if n.get("name") == part or n.get("id") == part), None)
+            if found is None:
+                return False
+            cur_list = found.get("children", [])
+        if found is not None:
+            found["properties"][prop] = value
+            return True
+        return False
+
+    # Prefer exact node ID match first
+    matches: List[Dict[str, Any]] = []
+
+    def collect(lst: List[Dict[str, Any]]) -> None:
+        for n in lst:
+            if n.get("id") == node_target:
+                matches.append(n)
+            if n.get("children"):
+                collect(n["children"])
+
+    collect(nodes)
+    if matches:
+        matches[0]["properties"][prop] = value
+        return True
+
+    # Fallback: match by local name (only first match in DFS if unambiguous or top-level first)
+    def collect_name(lst: List[Dict[str, Any]]) -> None:
+        for n in lst:
+            if n.get("name") == node_target:
+                matches.append(n)
+            if n.get("children"):
+                collect_name(n["children"])
+
+    collect_name(nodes)
+    if matches:
+        matches[0]["properties"][prop] = value
+        return True
+    return False
 
 
 def evaluate_frame_state(vir: Dict[str, Any], frame_index: int) -> Dict[str, Any]:

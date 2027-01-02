@@ -129,3 +129,26 @@ def inspect_media(media_path: Path) -> Dict[str, Any]:
         }
 
     return report
+
+
+def verify_av_sync(qc_report: Dict[str, Any], *, expected_duration_s: Optional[float] = None, max_drift_s: float = 0.05) -> Dict[str, Any]:
+    """Check encoded video/audio duration alignment and optional expected duration tolerance."""
+    issues = []
+    v_dur = float(qc_report.get("durationSeconds", 0.0))
+    audio = qc_report.get("audio")
+    drift_s = 0.0
+    if audio is not None:
+        a_dur = float(audio.get("durationSeconds", 0.0))
+        drift_s = abs(v_dur - a_dur)
+        if drift_s > max_drift_s:
+            issues.append(f"A/V duration drift {drift_s:.4f}s exceeds tolerance {max_drift_s:.4f}s.")
+    if expected_duration_s is not None:
+        dur_err = abs(v_dur - expected_duration_s)
+        if dur_err > max_drift_s:
+            issues.append(f"Container duration {v_dur:.4f}s differs from expected {expected_duration_s:.4f}s by {dur_err:.4f}s.")
+    return {
+        "ok": len(issues) == 0,
+        "avDriftSeconds": round(drift_s, 6),
+        "maxDriftSeconds": max_drift_s,
+        "issues": issues,
+    }

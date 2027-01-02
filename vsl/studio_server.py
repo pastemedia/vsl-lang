@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from .formatter import format_source
+from .patch import apply_patch_text, sha256_text
 from .render_cpu import CpuReferenceRenderer
 from .semantics import compile_source
 
@@ -167,7 +168,22 @@ def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path 
 
             if self.path == "/api/compile":
                 vir, diags = compile_source(source, base_dir=root_dir, strict=True)
-                self._json(200, {"ok": not diags.has_errors, "vir": vir, "diagnostics": diags.to_list()})
+                self._json(200, {
+                    "ok": not diags.has_errors,
+                    "sourceHash": sha256_text(source),
+                    "capabilities": vir.get("capabilities"),
+                    "vir": vir,
+                    "diagnostics": diags.to_list(),
+                })
+                return
+
+            if self.path == "/api/patch":
+                patch_obj = body.get("patch")
+                if not isinstance(patch_obj, dict):
+                    self._json(400, {"ok": False, "error": "'patch' object is required"})
+                    return
+                res = apply_patch_text(source, patch_obj, base_dir=root_dir, dry_run=bool(body.get("dryRun", False)))
+                self._json(200 if res.get("ok") else 400, res)
                 return
 
             if self.path == "/api/preview":

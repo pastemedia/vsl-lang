@@ -71,11 +71,16 @@ def _parse_kine_rational(obj: Any) -> "Fraction":
 
 
 def _map_kine_easing(easing_obj: Any) -> str:
-    """Map KineIR v1 easing objects or CSS easing names to VSL easing identifiers."""
+    """Map KineIR v1 easing objects or CSS easing names to VSL easing identifiers.
+
+    Preserves exact cubic-bezier control points losslessly when present.
+    """
     if isinstance(easing_obj, str):
         css = easing_obj.strip().lower()
+        pts = None
     elif isinstance(easing_obj, dict):
         css = str(easing_obj.get("css") or easing_obj.get("kind") or "linear").strip().lower()
+        pts = easing_obj.get("points")
     else:
         return "linear"
 
@@ -88,7 +93,22 @@ def _map_kine_easing(easing_obj: Any) -> str:
         "step-end": "step",
         "step": "step",
     }
+    if isinstance(pts, (list, tuple)) and len(pts) == 4 and css not in mapping:
+        p = [round(float(x), 6) for x in pts]
+        return f"cubic-bezier({p[0]}, {p[1]}, {p[2]}, {p[3]})"
     return mapping.get(css, css if css else "linear")
+
+
+def verify_kine_build_hash(data: Dict[str, Any]) -> bool:
+    """Verify KineIR v1 SHA-256 buildHash if present (excluding buildHash field itself)."""
+    import hashlib
+
+    recorded = data.get("buildHash")
+    if not isinstance(recorded, str) or len(recorded) != 64:
+        return False
+    without_hash = {k: v for k, v in data.items() if k != "buildHash"}
+    canonical = json.dumps(without_hash, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest() == recorded
 
 
 def _lower_kine_ir_v1(data: Dict[str, Any], target_node: str, source_label: str) -> List[Dict[str, Any]]:
@@ -96,6 +116,7 @@ def _lower_kine_ir_v1(data: Dict[str, Any], target_node: str, source_label: str)
     from fractions import Fraction
 
     channels: List[Dict[str, Any]] = []
+    hash_ok = verify_kine_build_hash(data) if "buildHash" in data else None
     containers: List[Dict[str, Any]] = list(data.get("scenes", [])) + list(data.get("timelines", []))
     for container in containers:
         c_start = _parse_kine_rational(container.get("start", {"n": "0", "d": "1"}))
@@ -133,6 +154,7 @@ def _lower_kine_ir_v1(data: Dict[str, Any], target_node: str, source_label: str)
                     "kineEffectId": eff.get("id"),
                     "kineSelector": selector,
                     "kineIrVersion": 1,
+                    "kineBuildHashValid": hash_ok,
                     "keys": keys,
                 })
     return channels

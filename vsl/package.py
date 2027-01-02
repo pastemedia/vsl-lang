@@ -69,6 +69,10 @@ def pack_vpack(vsl_path: Path, out_vpack: Path) -> Dict[str, Any]:
         "entry": vsl_path.name,
         "sourceHash": lock["sourceHash"],
         "remoteAccessPolicy": "deny",
+        "colorProfile": {"working": "linear-srgb", "delivery": "rec709"},
+        "fonts": [],
+        "license": "unspecified",
+        "provenance": {"tool": "vsl-lang", "format": "vpack/0.1"},
         "rendererRequirements": {"profile": "cpu-2d", "minVslVersion": "0.1"},
         "assets": lock["assets"],
     }

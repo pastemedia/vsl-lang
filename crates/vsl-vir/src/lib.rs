@@ -1,60 +1,124 @@
-//! VSL Video IR (VIR) JSON compiler crate (Rust core).
+//! VSL Video IR (VIR) JSON compiler crate (Rust core) backed by real AST parsing.
 
-use vsl_syntax::{tokenize, TokenKind};
+use vsl_syntax::{parse_source, BlockNode};
 use vsl_types::Rational;
 
 #[derive(Debug, Clone)]
 pub struct VirSummary {
     pub vsl_version: String,
     pub project_id: String,
+    pub width: i64,
+    pub height: i64,
     pub fps: Rational,
+    pub duration_seconds: f64,
+    pub frame_count: u64,
     pub scene_count: usize,
+    pub node_count: usize,
+    pub track_count: usize,
+}
+
+fn parse_px(raw: &str) -> Option<i64> {
+    let trimmed = raw.strip_suffix("px").unwrap_or(raw);
+    trimmed.parse::<f64>().ok().map(|v| v.round() as i64)
+}
+
+fn parse_seconds(raw: &str, fps: Rational) -> Option<f64> {
+    if let Some(s) = raw.strip_suffix("ms") {
+        s.parse::<f64>().ok().map(|v| v / 1000.0)
+    } else if let Some(s) = raw.strip_suffix('s') {
+        s.parse::<f64>().ok()
+    } else if let Some(s) = raw.strip_suffix('f') {
+        s.parse::<f64>().ok().map(|v| v * (fps.den as f64) / (fps.num as f64))
+    } else {
+        raw.parse::<f64>().ok()
+    }
+}
+
+fn parse_fps_values(vals: &[String]) -> Rational {
+    if vals.is_empty() {
+        return Rational::new(30, 1);
+    }
+    let first = &vals[0];
+    if let Some(inner) = first.strip_prefix("ratio(").and_then(|s| s.strip_suffix(')')) {
+        let parts: Vec<&str> = inner.split(',').map(|p| p.trim()).collect();
+        if parts.len() == 2 {
+            if let (Ok(n), Ok(d)) = (parts[0].parse::<i64>(), parts[1].parse::<i64>()) {
+                if n > 0 && d > 0 {
+                    return Rational::new(n, d);
+                }
+            }
+        }
+    }
+    if let Ok(n) = first.parse::<i64>() {
+        if n > 0 {
+            return Rational::new(n, 1);
+        }
+    }
+    Rational::new(30, 1)
+}
+
+fn count_nodes(node: &BlockNode) -> usize {
+    1 + node.children.iter().map(count_nodes).sum::<usize>()
+}
+
+fn count_tracks(node: &BlockNode) -> usize {
+    node.tracks.len() + node.children.iter().map(count_tracks).sum::<usize>()
 }
 
 pub fn compile_summary(source: &str) -> Result<VirSummary, String> {
-    let toks = tokenize(source);
-    let mut vsl_version = String::from("0.1");
-    let mut project_id = String::from("untitled");
-    let mut scene_count = 0usize;
+    let module = parse_source(source)?;
+    let video = module
+        .nodes
+        .iter()
+        .find(|n| n.kind == "video")
+        .ok_or_else(|| "Missing `video <name> { ... }` block".to_string())?;
 
+    let vsl_version = module.version.unwrap_or_else(|| "0.1".into());
+    let mut width = 1920i64;
+    let mut height = 1080i64;
     let mut fps = Rational::new(30, 1);
-    let mut i = 0;
-    while i < toks.len() {
-        let t = &toks[i];
-        if t.kind == TokenKind::AtIdent && t.text == "@version" && i + 1 < toks.len() {
-            vsl_version = toks[i + 1].text.clone();
-            i += 2;
-            continue;
-        }
-        if t.kind == TokenKind::Ident && t.text == "video" && i + 1 < toks.len() {
-            project_id = toks[i + 1].text.clone();
-            i += 2;
-            continue;
-        }
-        if t.kind == TokenKind::Ident && t.text == "fps" && i + 2 < toks.len() && toks[i + 1].text == ":" {
-            if let Ok(parsed) = toks[i + 2].text.parse::<i64>() {
-                if parsed > 0 {
-                    fps = Rational::new(parsed, 1);
-                }
+    let mut duration_s = 0.0f64;
+
+    for decl in &video.declarations {
+        match decl.name.as_str() {
+            "size" if decl.values.len() >= 2 => {
+                if let Some(w) = parse_px(&decl.values[0]) { width = w; }
+                if let Some(h) = parse_px(&decl.values[1]) { height = h; }
             }
-            i += 3;
-            continue;
+            "fps" => {
+                fps = parse_fps_values(&decl.values);
+            }
+            _ => {}
         }
-        if t.kind == TokenKind::Ident && t.text == "scene" {
-            scene_count += 1;
+    }
+    for decl in &video.declarations {
+        if decl.name == "duration" && !decl.values.is_empty() {
+            if let Some(d) = parse_seconds(&decl.values[0], fps) {
+                duration_s = d;
+            }
         }
-        i += 1;
     }
 
-    if project_id == "untitled" {
-        return Err("Missing `video <name> { ... }` block".into());
-    }
+    let scene_count = video.children.iter().filter(|c| c.kind == "scene").count();
+    let node_count = count_nodes(video);
+    let track_count = count_tracks(video);
+    let frame_count = if duration_s > 0.0 {
+        ((duration_s * fps.num as f64) / fps.den as f64).ceil().max(0.0) as u64
+    } else {
+        0
+    };
 
     Ok(VirSummary {
         vsl_version,
-        project_id,
+        project_id: video.name.clone(),
+        width,
+        height,
         fps,
+        duration_seconds: duration_s,
+        frame_count,
         scene_count,
+        node_count,
+        track_count,
     })
 }
 
@@ -76,12 +140,18 @@ fn escape_json(raw: &str) -> String {
 
 pub fn to_vir_json(summary: &VirSummary) -> String {
     format!(
-        "{{\"virVersion\":\"0.1\",\"vslVersion\":\"{}\",\"project\":{{\"id\":\"{}\",\"fps\":{{\"num\":{},\"den\":{}}},\"sceneCount\":{}}}}}",
+        "{{\"virVersion\":\"0.1\",\"vslVersion\":\"{}\",\"project\":{{\"id\":\"{}\",\"width\":{},\"height\":{},\"fps\":{{\"num\":{},\"den\":{}}},\"durationSeconds\":{:.6},\"frameCount\":{},\"sceneCount\":{},\"nodeCount\":{},\"trackCount\":{}}}}}",
         escape_json(&summary.vsl_version),
         escape_json(&summary.project_id),
+        summary.width,
+        summary.height,
         summary.fps.num,
         summary.fps.den,
-        summary.scene_count
+        summary.duration_seconds,
+        summary.frame_count,
+        summary.scene_count,
+        summary.node_count,
+        summary.track_count
     )
 }
 
@@ -91,14 +161,28 @@ mod tests {
 
     #[test]
     fn compiles_basic_promo_to_vir_json() {
-        let src = "@version 0.1; video promo { fps: 24; scene opening { } scene closing { } }";
+        let src = "@version 0.3; video promo { size: 1080px 1920px; fps: 24; duration: 5s; scene opening { track a.opacity { key 0s: 0; key 1s: 1; } } scene closing { } }";
         let sum = compile_summary(src).expect("should compile");
         assert_eq!(sum.project_id, "promo");
+        assert_eq!(sum.width, 1080);
+        assert_eq!(sum.height, 1920);
         assert_eq!(sum.scene_count, 2);
+        assert_eq!(sum.track_count, 1);
         assert_eq!(sum.fps.num, 24);
+        assert_eq!(sum.frame_count, 120);
         let json = to_vir_json(&sum);
         assert!(json.contains("\"sceneCount\":2"));
-        assert!(json.contains("\"num\":24"));
+        assert!(json.contains("\"frameCount\":120"));
+    }
+
+    #[test]
+    fn handles_ntsc_ratio_fps_and_ignores_comments() {
+        let src = "// scene fake comment\n@version 0.3; video ntsc { fps: ratio(30000, 1001); duration: 10s; scene s1 { } }";
+        let sum = compile_summary(src).expect("should compile");
+        assert_eq!(sum.fps.num, 30000);
+        assert_eq!(sum.fps.den, 1001);
+        assert_eq!(sum.scene_count, 1);
+        assert_eq!(sum.frame_count, 300);
     }
 
     #[test]
@@ -106,8 +190,14 @@ mod tests {
         let sum = VirSummary {
             vsl_version: "0.3".into(),
             project_id: "promo\"\\test\n".into(),
+            width: 1920,
+            height: 1080,
             fps: Rational::new(30, 1),
+            duration_seconds: 1.0,
+            frame_count: 30,
             scene_count: 1,
+            node_count: 2,
+            track_count: 0,
         };
         let json = to_vir_json(&sum);
         assert!(json.contains("\"promo\\\"\\\\test\\n\""));
