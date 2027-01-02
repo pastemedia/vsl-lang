@@ -303,7 +303,38 @@ def _fit_image(img: Image.Image, target_w: int, target_h: int, fit: str) -> Imag
     return canvas
 
 
-def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) -> List[str]:
+def _measure_text_width(draw: ImageDraw.ImageDraw, text: str, font: Any, letter_spacing: float = 0.0) -> float:
+    if not text:
+        return 0.0
+    bbox = draw.textbbox((0, 0), text, font=font)
+    base_w = float(bbox[2] - bbox[0])
+    if abs(letter_spacing) > 1e-4 and len(text) > 1:
+        base_w += (len(text) - 1) * letter_spacing
+    return max(0.0, base_w)
+
+
+def _draw_text_line(
+    draw: ImageDraw.ImageDraw,
+    xy: Tuple[float, float],
+    text: str,
+    font: Any,
+    fill: Tuple[int, int, int, int],
+    letter_spacing: float = 0.0,
+) -> None:
+    if not text:
+        return
+    if abs(letter_spacing) <= 1e-4 or len(text) <= 1:
+        draw.text(xy, text, font=font, fill=fill)
+        return
+    cx, cy = xy
+    for ch in text:
+        draw.text((cx, cy), ch, font=font, fill=fill)
+        cb = draw.textbbox((0, 0), ch, font=font)
+        adv = float(cb[2] - cb[0]) if ch != " " else float(draw.textbbox((0, 0), "n", font=font)[2]) * 0.5
+        cx += adv + letter_spacing
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int, letter_spacing: float = 0.0) -> List[str]:
     lines: List[str] = []
     for para in text.split("\n"):
         if not para:
@@ -313,8 +344,7 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) 
         cur = ""
         for w in words:
             cand = f"{cur} {w}".strip() if cur else w
-            bbox = draw.textbbox((0, 0), cand, font=font)
-            if bbox[2] - bbox[0] <= max_width or not cur:
+            if _measure_text_width(draw, cand, font, letter_spacing) <= max_width or not cur:
                 cur = cand
             else:
                 lines.append(cur)
@@ -322,6 +352,63 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: Any, max_width: int) 
         if cur:
             lines.append(cur)
     return lines or [""]
+
+
+def _apply_2d_transform(layer: Image.Image, props: Dict[str, Any], cx: float, cy: float) -> Image.Image:
+    """Apply optional 2D scale and clockwise rotation (degrees) around center (cx, cy) in a single affine pass."""
+    import math
+
+    raw_scale = props.get("scale", 1.0)
+    if isinstance(raw_scale, (list, tuple)) and len(raw_scale) >= 2:
+        sx, sy = float(raw_scale[0]), float(raw_scale[1])
+    else:
+        s_val = float(raw_scale) if isinstance(raw_scale, (int, float)) else 1.0
+        sx, sy = s_val, s_val
+
+    raw_rot = props.get("rotation", 0.0)
+    if isinstance(raw_rot, dict) and raw_rot.get("kind") == "vec3":
+        rot_deg = float(raw_rot.get("z", 0.0))
+    else:
+        rot_deg = float(raw_rot) if isinstance(raw_rot, (int, float)) else 0.0
+
+    if abs(sx - 1.0) < 1e-6 and abs(sy - 1.0) < 1e-6 and abs(rot_deg) < 1e-6:
+        return layer
+    if abs(sx) < 1e-4 or abs(sy) < 1e-4:
+        return Image.new("RGBA", layer.size, (0, 0, 0, 0))
+
+    rad = math.radians(rot_deg)
+    cos_t, sin_t = math.cos(rad), math.sin(rad)
+    a = cos_t / sx
+    b = sin_t / sx
+    c = cx - a * cx - b * cy
+    d = -sin_t / sy
+    e = cos_t / sy
+    f = cy - d * cx - e * cy
+    return layer.transform(layer.size, Image.Transform.AFFINE, (a, b, c, d, e, f), resample=Image.Resampling.BICUBIC)
+
+
+def _apply_alpha_mask_box(
+    canvas: Image.Image,
+    x: float,
+    y: float,
+    nw: int,
+    nh: int,
+    radius: int = 0,
+    opacity: float = 1.0,
+) -> Image.Image:
+    w, h = canvas.size
+    mask_img = Image.new("L", (w, h), 0)
+    mdraw = ImageDraw.Draw(mask_img)
+    box = [int(round(x)), int(round(y)), int(round(x + nw)), int(round(y + nh))]
+    fill_val = int(round(255 * max(0.0, min(1.0, opacity))))
+    if radius > 0:
+        mdraw.rounded_rectangle(box, radius=radius, fill=fill_val)
+    else:
+        mdraw.rectangle(box, fill=fill_val)
+    arr = np.asarray(canvas, dtype=np.uint8).copy()
+    m_arr = np.asarray(mask_img, dtype=np.float32) / 255.0
+    arr[..., 3] = np.rint(arr[..., 3].astype(np.float32) * m_arr).astype(np.uint8)
+    return Image.fromarray(arr, mode="RGBA")
 
 
 class CpuReferenceRenderer:
@@ -413,20 +500,70 @@ class CpuReferenceRenderer:
 
         return canvas
 
+    def _render_node_list(
+        self,
+        target_canvas: Image.Image,
+        nodes_list: List[Dict[str, Any]],
+        w: int,
+        h: int,
+        working_color: str,
+        *,
+        offset: Tuple[float, float],
+        cam: Tuple[float, float],
+        local_t: Fraction,
+    ) -> Image.Image:
+        """Render an ordered sibling list with support for both targeted masks (`target: node`) and container-scoped masks."""
+        ordered = sorted(
+            enumerate(nodes_list),
+            key=lambda item: (int(item[1]["properties"].get("z-index", 0)), item[0]),
+        )
+        sibling_names = {n.get("name") for _, n in ordered}
+        targeted_masks: Dict[str, List[Dict[str, Any]]] = {}
+        consumed_mask_ids: set[int] = set()
+
+        for idx, n in ordered:
+            if n.get("kind") == "mask":
+                t_ref = n.get("properties", {}).get("target")
+                t_name = t_ref.get("path") if isinstance(t_ref, dict) else None
+                if t_name and t_name in sibling_names:
+                    targeted_masks.setdefault(t_name, []).append(n)
+                    consumed_mask_ids.add(idx)
+
+        for idx, node in ordered:
+            if idx in consumed_mask_ids:
+                continue
+            masks_for_node = targeted_masks.get(node.get("name", ""))
+            if masks_for_node:
+                isolated = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                isolated = self._render_node(isolated, node, w, h, working_color, offset=offset, cam=cam, local_t=local_t)
+                for mnode in masks_for_node:
+                    isolated = self._render_node(isolated, mnode, w, h, working_color, offset=offset, cam=cam, local_t=local_t)
+                target_canvas = composite_rgba(target_canvas, isolated, opacity=1.0, working_color=working_color)
+            else:
+                target_canvas = self._render_node(
+                    target_canvas,
+                    node,
+                    w,
+                    h,
+                    working_color,
+                    offset=offset,
+                    cam=cam,
+                    local_t=local_t,
+                )
+        return target_canvas
+
     def _render_scene(self, scene: Dict[str, Any], w: int, h: int, working_color: str) -> Image.Image:
         props = scene["properties"]
         bg = props.get("background")
-        if bg is not None and bg != self.vir["project"].get("background"):
-            scene_canvas = Image.new("RGBA", (w, h), _color_dict_to_rgba8(bg, (0, 0, 0, 0)))
-        else:
-            scene_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        has_explicit_bg = bg is not None and bg != self.vir["project"].get("background")
+        fg_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
 
         local_t = Fraction(scene["localTime"]["num"], scene["localTime"]["den"])
 
         # v0.3 world-3d pass if requested
         if props.get("space") == "world-3d":
             pass_3d = render_world3d_pass(scene, w, h, self.base_dir, diags=self.diags)
-            scene_canvas = composite_rgba(scene_canvas, pass_3d, opacity=1.0, working_color=working_color)
+            fg_canvas = composite_rgba(fg_canvas, pass_3d, opacity=1.0, working_color=working_color)
 
         # Camera offset for 2.5D parallax
         cam_dx, cam_dy = 0.0, 0.0
@@ -435,22 +572,20 @@ class CpuReferenceRenderer:
                 at = n["properties"].get("at", [0.0, 0.0])
                 cam_dx, cam_dy = float(at[0]), float(at[1])
 
-        ordered = sorted(
-            enumerate(scene["nodes"]),
-            key=lambda item: (int(item[1]["properties"].get("z-index", 0)), item[0]),
+        fg_canvas = self._render_node_list(
+            fg_canvas,
+            scene["nodes"],
+            w,
+            h,
+            working_color,
+            offset=(0.0, 0.0),
+            cam=(cam_dx, cam_dy),
+            local_t=local_t,
         )
-        for _, node in ordered:
-            scene_canvas = self._render_node(
-                scene_canvas,
-                node,
-                w,
-                h,
-                working_color,
-                offset=(0.0, 0.0),
-                cam=(cam_dx, cam_dy),
-                local_t=local_t,
-            )
-        return scene_canvas
+        if has_explicit_bg:
+            bg_canvas = Image.new("RGBA", (w, h), _color_dict_to_rgba8(bg, (0, 0, 0, 0)))
+            return composite_rgba(bg_canvas, fg_canvas, opacity=1.0, working_color=working_color)
+        return fg_canvas
 
     def _render_node(
         self,
@@ -477,13 +612,25 @@ class CpuReferenceRenderer:
         size = props.get("size", [float(w), float(h)])
         nw = max(1, int(round(float(size[0]))))
         nh = max(1, int(round(float(size[1]))))
+        cx, cy = x + nw * 0.5, y + nh * 0.5
 
         if kind in ("layer", "group", "plane"):
             depth = float(props.get("depth", 0.0)) if kind == "plane" else 0.0
             px_off = (x - cam[0] * (1.0 + depth), y - cam[1] * (1.0 + depth))
             sub = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            for child in node.get("children", []):
-                sub = self._render_node(sub, child, w, h, working_color, offset=px_off, cam=cam, local_t=local_t)
+            sub = self._render_node_list(
+                sub,
+                node.get("children", []),
+                w,
+                h,
+                working_color,
+                offset=px_off,
+                cam=cam,
+                local_t=local_t,
+            )
+            if str(props.get("clip-content", "none")) == "bounds":
+                sub = _apply_alpha_mask_box(sub, px_off[0], px_off[1], nw, nh, radius=0, opacity=1.0)
+            sub = _apply_2d_transform(sub, props, px_off[0] + nw * 0.5, px_off[1] + nh * 0.5)
             return composite_rgba(canvas, sub, opacity=opacity, blend=blend, working_color=working_color)
 
         if kind == "rect":
@@ -498,6 +645,7 @@ class CpuReferenceRenderer:
                 draw.rounded_rectangle(box, radius=rad, fill=fill_c, outline=stroke_c if sw > 0 else None, width=sw)
             else:
                 draw.rectangle(box, fill=fill_c, outline=stroke_c if sw > 0 else None, width=sw)
+            layer = _apply_2d_transform(layer, props, cx, cy)
             return composite_rgba(canvas, layer, opacity=opacity, blend=blend, working_color=working_color)
 
         if kind == "path":
@@ -519,6 +667,7 @@ class CpuReferenceRenderer:
             except ValueError as exc:
                 self.diags.warning("VSL-PATH-001", f"Malformed SVG path on '{node['id']}': {exc}", related_target=node["id"])
                 return canvas
+            layer = _apply_2d_transform(layer, props, cx, cy)
             return composite_rgba(canvas, layer, opacity=opacity, blend=blend, working_color=working_color)
 
         if kind == "graphic":
@@ -535,6 +684,7 @@ class CpuReferenceRenderer:
                     return canvas
                 layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 layer.paste(g_img, (int(round(x)), int(round(y))), g_img)
+                layer = _apply_2d_transform(layer, props, cx, cy)
                 return composite_rgba(canvas, layer, opacity=opacity, blend=blend, working_color=working_color)
             return canvas
 
@@ -544,8 +694,12 @@ class CpuReferenceRenderer:
                 img = self._load_image_asset(src["path"], node_id=node["id"])
                 if img is not None:
                     fitted = _fit_image(img, nw, nh, str(props.get("fit", "contain")))
+                    rad = int(round(float(props.get("radius", 0.0))))
+                    if rad > 0:
+                        fitted = _apply_alpha_mask_box(fitted, 0.0, 0.0, fitted.width, fitted.height, radius=rad, opacity=1.0)
                     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                     layer.paste(fitted, (int(round(x)), int(round(y))), fitted)
+                    layer = _apply_2d_transform(layer, props, cx, cy)
                     return composite_rgba(canvas, layer, opacity=opacity, blend=blend, working_color=working_color)
             return canvas
 
@@ -559,9 +713,14 @@ class CpuReferenceRenderer:
                     return canvas
                 start_d = props.get("start", {"num": 0, "den": 1})
                 trim_d = props.get("trim-start", {"num": 0, "den": 1})
+                dur_d = props.get("duration")
                 rate = float(props.get("rate", 1.0))
                 clip_start = Fraction(start_d["num"], start_d["den"])
                 trim_start = Fraction(trim_d["num"], trim_d["den"])
+                if dur_d is not None:
+                    clip_dur = Fraction(dur_d["num"], dur_d["den"])
+                    if local_t >= clip_start + clip_dur:
+                        return canvas
                 if local_t >= clip_start:
                     src_t = trim_start + Fraction(float(local_t - clip_start) * rate).limit_denominator(100000)
                     frame_img = self._footage.decode_frame(clip_path, src_t)
@@ -571,23 +730,13 @@ class CpuReferenceRenderer:
                     fitted = _fit_image(frame_img, nw, nh, str(props.get("fit", "cover")))
                     layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                     layer.paste(fitted, (int(round(x)), int(round(y))), fitted)
+                    layer = _apply_2d_transform(layer, props, cx, cy)
                     return composite_rgba(canvas, layer, opacity=opacity, blend=blend, working_color=working_color)
             return canvas
 
         if kind == "mask":
-            # Apply rounded-rect alpha mask to the accumulated canvas
-            mask_img = Image.new("L", (w, h), 0)
-            mdraw = ImageDraw.Draw(mask_img)
             rad = int(round(float(props.get("radius", 0.0))))
-            box = [int(round(x)), int(round(y)), int(round(x + nw)), int(round(y + nh))]
-            if rad > 0:
-                mdraw.rounded_rectangle(box, radius=rad, fill=int(round(255 * opacity)))
-            else:
-                mdraw.rectangle(box, fill=int(round(255 * opacity)))
-            arr = np.asarray(canvas, dtype=np.uint8).copy()
-            m_arr = np.asarray(mask_img, dtype=np.float32) / 255.0
-            arr[..., 3] = np.rint(arr[..., 3].astype(np.float32) * m_arr).astype(np.uint8)
-            return Image.fromarray(arr, mode="RGBA")
+            return _apply_alpha_mask_box(canvas, x, y, nw, nh, radius=rad, opacity=opacity)
 
         if kind == "adjustment":
             return apply_color_adjustment(
@@ -609,6 +758,7 @@ class CpuReferenceRenderer:
             fweight = str(props.get("font-weight", "normal"))
             align = str(props.get("align", "left"))
             line_h_mult = float(props.get("line-height", 1.25))
+            letter_sp = float(props.get("letter-spacing", 0.0))
             fill_c = _color_dict_to_rgba8(props.get("fill"), (255, 255, 255, 255))
 
             font, found_exact = load_font(family, fsize, fweight)
@@ -623,21 +773,21 @@ class CpuReferenceRenderer:
 
             layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             draw = ImageDraw.Draw(layer)
-            lines = _wrap_text(draw, content, font, nw)
+            lines = _wrap_text(draw, content, font, nw, letter_spacing=letter_sp)
             cur_y = y
             step_y = fsize * line_h_mult
             for ln in lines:
-                bbox = draw.textbbox((0, 0), ln, font=font)
-                tw = bbox[2] - bbox[0]
+                tw = _measure_text_width(draw, ln, font, letter_spacing=letter_sp)
                 if align == "center":
                     tx = x + (nw - tw) / 2.0
                 elif align == "right":
                     tx = x + (nw - tw)
                 else:
                     tx = x
-                draw.text((tx, cur_y), ln, font=font, fill=fill_c)
+                _draw_text_line(draw, (tx, cur_y), ln, font, fill_c, letter_spacing=letter_sp)
                 cur_y += step_y
 
+            layer = _apply_2d_transform(layer, props, cx, cy)
             return composite_rgba(canvas, layer, opacity=opacity, blend=blend, working_color=working_color)
 
         return canvas
@@ -645,6 +795,22 @@ class CpuReferenceRenderer:
     def frame_hash(self, img: Image.Image) -> str:
         """Exact SHA-256 hash of rendered RGBA pixel bytes."""
         return "sha256:" + hashlib.sha256(img.tobytes()).hexdigest()
+
+    def _collect_resolved_fonts(self) -> Dict[str, Optional[str]]:
+        from .fonts import find_font_path
+
+        families: set[str] = set()
+
+        def walk(nodes: List[Dict[str, Any]]) -> None:
+            for n in nodes:
+                if n.get("kind") == "text":
+                    families.add(str(n.get("properties", {}).get("font-family", "Inter")))
+                if n.get("children"):
+                    walk(n["children"])
+
+        for sc in self.vir.get("scenes", []):
+            walk(sc.get("nodes", []))
+        return {fam: str(p) if (p := find_font_path(fam)) is not None else None for fam in sorted(families)}
 
     def render_sequence(
         self,
@@ -654,10 +820,20 @@ class CpuReferenceRenderer:
         progress_cb: Optional[Callable[[int, int], None]] = None,
     ) -> Dict[str, Any]:
         """Render full frame sequence to PNGs with static frame-state caching and resumable job manifest."""
+        from . import __version__
+
         out_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = out_dir / "render_job.json"
         frame_count = int(self.vir["project"]["frameCount"])
-        ir_hash = hashlib.sha256(json.dumps(self.vir, sort_keys=True).encode("utf-8")).hexdigest()
+        cache_key_payload = {
+            "vir": self.vir,
+            "env": {
+                "vslVersion": __version__,
+                "cairoAvailable": cairo is not None,
+                "fonts": self._collect_resolved_fonts(),
+            },
+        }
+        ir_hash = hashlib.sha256(json.dumps(cache_key_payload, sort_keys=True).encode("utf-8")).hexdigest()
 
         completed: Dict[str, str] = {}
         if resume and manifest_path.exists():
@@ -671,43 +847,51 @@ class CpuReferenceRenderer:
         rendered_now = 0
         reused = 0
         state_cache: Dict[str, Tuple[Path, str]] = {}
-        for idx in range(frame_count):
-            fname = f"frame_{idx:06d}.png"
-            fpath = out_dir / fname
-            if resume and fname in completed and fpath.exists():
-                reused += 1
-            else:
-                st = evaluate_frame_state(self.vir, idx)
-                def _has_clip_node(nodes: List[Dict[str, Any]]) -> bool:
-                    for n in nodes:
-                        if n.get("kind") == "clip":
-                            return True
-                        if n.get("children") and _has_clip_node(n["children"]):
-                            return True
-                    return False
-
-                has_clip = any(_has_clip_node(s["nodes"]) for s in st["activeScenes"])
-                sig_obj: Dict[str, Any] = {
-                    "activeScenes": [{"id": s["id"], "properties": s["properties"], "nodes": s["nodes"]} for s in st["activeScenes"]],
-                    "activeTransitions": st["activeTransitions"],
-                }
-                if has_clip:
-                    sig_obj["frameIndex"] = idx
-                sig = hashlib.sha256(json.dumps(sig_obj, sort_keys=True).encode("utf-8")).hexdigest()
-                if sig in state_cache:
-                    prev_path, prev_hash = state_cache[sig]
-                    fpath.write_bytes(prev_path.read_bytes())
-                    completed[fname] = prev_hash
+        try:
+            for idx in range(frame_count):
+                fname = f"frame_{idx:06d}.png"
+                fpath = out_dir / fname
+                if resume and fname in completed and fpath.exists():
                     reused += 1
                 else:
-                    img = self.render_frame(idx)
-                    img.save(fpath, format="PNG")
-                    fhash = self.frame_hash(img)
-                    completed[fname] = fhash
-                    state_cache[sig] = (fpath, fhash)
-                    rendered_now += 1
-            if progress_cb:
-                progress_cb(idx + 1, frame_count)
+                    st = evaluate_frame_state(self.vir, idx)
+
+                    def _has_clip_node(nodes: List[Dict[str, Any]]) -> bool:
+                        for n in nodes:
+                            if n.get("kind") == "clip":
+                                return True
+                            if n.get("children") and _has_clip_node(n["children"]):
+                                return True
+                        return False
+
+                    has_clip = any(_has_clip_node(s["nodes"]) for s in st["activeScenes"])
+                    sig_obj: Dict[str, Any] = {
+                        "width": st["width"],
+                        "height": st["height"],
+                        "background": st["background"],
+                        "workingColor": st["workingColor"],
+                        "activeScenes": [{"id": s["id"], "properties": s["properties"], "nodes": s["nodes"]} for s in st["activeScenes"]],
+                        "activeTransitions": st["activeTransitions"],
+                    }
+                    if has_clip:
+                        sig_obj["frameIndex"] = idx
+                    sig = hashlib.sha256(json.dumps(sig_obj, sort_keys=True).encode("utf-8")).hexdigest()
+                    if sig in state_cache:
+                        prev_path, prev_hash = state_cache[sig]
+                        fpath.write_bytes(prev_path.read_bytes())
+                        completed[fname] = prev_hash
+                        reused += 1
+                    else:
+                        img = self.render_frame(idx)
+                        img.save(fpath, format="PNG")
+                        fhash = self.frame_hash(img)
+                        completed[fname] = fhash
+                        state_cache[sig] = (fpath, fhash)
+                        rendered_now += 1
+                if progress_cb:
+                    progress_cb(idx + 1, frame_count)
+        finally:
+            self._footage.close()
 
         job_info = {
             "irHash": ir_hash,

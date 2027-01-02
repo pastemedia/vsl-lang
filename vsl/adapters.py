@@ -111,12 +111,115 @@ def verify_kine_build_hash(data: Dict[str, Any]) -> bool:
     return hashlib.sha256(canonical).hexdigest() == recorded
 
 
-def _lower_kine_ir_v1(data: Dict[str, Any], target_node: str, source_label: str) -> List[Dict[str, Any]]:
+_VSL_PRESET_BEZIER_POINTS: Dict[str, List[float]] = {
+    "in-quad": [0.55, 0.085, 0.68, 0.53],
+    "out-quad": [0.25, 0.46, 0.45, 0.94],
+    "in-out-quad": [0.455, 0.03, 0.515, 0.955],
+    "in-sine": [0.47, 0.0, 0.745, 0.715],
+    "out-sine": [0.39, 0.575, 0.565, 1.0],
+    "in-out-sine": [0.445, 0.05, 0.55, 0.95],
+    "in-expo": [0.95, 0.05, 0.795, 0.035],
+    "out-expo": [0.19, 1.0, 0.22, 1.0],
+}
+
+
+def _coerce_kine_style_value(prop: str, raw_val: Any) -> Any:
+    """Coerce KineIR stringified style values back to typed VSL values (numbers, colors, pairs)."""
+    from .types import Color
+
+    if isinstance(raw_val, (int, float)):
+        return float(raw_val)
+    if isinstance(raw_val, str):
+        s = raw_val.strip()
+        if s.startswith("#"):
+            try:
+                return Color.from_hex(s).to_dict()
+            except ValueError:
+                pass
+        if prop in ("fill", "stroke", "background", "color"):
+            try:
+                return Color.from_name(s).to_dict()
+            except ValueError:
+                pass
+        try:
+            return float(s)
+        except ValueError:
+            pass
+        # Pair of px numbers, e.g. "80px 120px"
+        parts = s.split()
+        if len(parts) == 2 and all(p.endswith("px") for p in parts):
+            try:
+                return [float(parts[0][:-2]), float(parts[1][:-2])]
+            except ValueError:
+                pass
+    return raw_val
+
+
+def _format_vir_value_for_kine(val: Any) -> str:
+    """Format a typed VSL VIR keyframe value cleanly for KineIR keyframe style maps."""
+    if isinstance(val, dict):
+        if val.get("kind") == "color" and val.get("hex"):
+            return str(val["hex"])
+        if val.get("kind") == "vec3":
+            u = str(val.get("unit", ""))
+            return f"{val['x']}{u} {val['y']}{u} {val['z']}{u}"
+    if isinstance(val, list) and len(val) == 2 and all(isinstance(x, (int, float)) for x in val):
+        return f"{val[0]}px {val[1]}px"
+    return str(val)
+
+
+def _vsl_easing_to_kine_obj(raw_easing: str) -> Dict[str, Any]:
+    rev_map = {
+        "linear": "linear",
+        "in-cubic": "ease-in",
+        "out-cubic": "ease-out",
+        "in-out-cubic": "ease-in-out",
+        "step": "step-end",
+        "step-end": "step-end",
+        "step-start": "step-start",
+    }
+    raw_lower = raw_easing.strip().lower()
+    if raw_lower.startswith("cubic-bezier(") and raw_lower.endswith(")"):
+        pts_str = raw_lower[len("cubic-bezier(") : -1].split(",")
+        if len(pts_str) == 4:
+            try:
+                pts = [float(p.strip()) for p in pts_str]
+                return {
+                    "kind": "bezier",
+                    "css": f"cubic-bezier({pts[0]}, {pts[1]}, {pts[2]}, {pts[3]})",
+                    "points": pts,
+                }
+            except ValueError:
+                pass
+    if raw_lower in _VSL_PRESET_BEZIER_POINTS:
+        pts = _VSL_PRESET_BEZIER_POINTS[raw_lower]
+        return {
+            "kind": "bezier",
+            "css": f"cubic-bezier({pts[0]}, {pts[1]}, {pts[2]}, {pts[3]})",
+            "points": list(pts),
+        }
+    return {"kind": "css", "css": rev_map.get(raw_lower, "linear")}
+
+
+def _lower_kine_ir_v1(
+    data: Dict[str, Any],
+    target_node: str,
+    source_label: str,
+    diags: Optional[DiagnosticBag] = None,
+    span: Optional[Span] = None,
+) -> List[Dict[str, Any]]:
     """Lower KineIR v1 (`scenes[].effects[]` and `timelines[].effects[]`) into VSL channels."""
     from fractions import Fraction
 
-    channels: List[Dict[str, Any]] = []
     hash_ok = verify_kine_build_hash(data) if "buildHash" in data else None
+    if hash_ok is False and diags is not None:
+        diags.warning(
+            "VSL-ADAPT-005",
+            f"KineIR buildHash mismatch in '{source_label}'; motion payload does not match recorded buildHash.",
+            span,
+        )
+
+    merged_channels: Dict[str, Dict[str, Any]] = {}
     containers: List[Dict[str, Any]] = list(data.get("scenes", [])) + list(data.get("timelines", []))
     for container in containers:
         c_start = _parse_kine_rational(container.get("start", {"n": "0", "d": "1"}))
@@ -134,10 +237,7 @@ def _lower_kine_ir_v1(data: Dict[str, Any], target_node: str, source_label: str)
                 if not isinstance(style, dict):
                     continue
                 for prop, raw_val in style.items():
-                    try:
-                        val: Any = float(raw_val)
-                    except (TypeError, ValueError):
-                        val = raw_val
+                    val = _coerce_kine_style_value(prop, raw_val)
                     prop_keys.setdefault(prop, []).append({
                         "time": {"num": t_frac.numerator, "den": t_frac.denominator, "seconds": float(t_frac)},
                         "value": val,
@@ -146,18 +246,31 @@ def _lower_kine_ir_v1(data: Dict[str, Any], target_node: str, source_label: str)
 
             for prop, keys in prop_keys.items():
                 keys.sort(key=lambda k: Fraction(k["time"]["num"], k["time"]["den"]))
-                channels.append({
-                    "target": f"{target_node}.{prop}",
-                    "node": target_node,
-                    "property": prop,
-                    "source": source_label,
-                    "kineEffectId": eff.get("id"),
-                    "kineSelector": selector,
-                    "kineIrVersion": 1,
-                    "kineBuildHashValid": hash_ok,
-                    "keys": keys,
-                })
-    return channels
+                if prop not in merged_channels:
+                    merged_channels[prop] = {
+                        "target": f"{target_node}.{prop}",
+                        "node": target_node,
+                        "property": prop,
+                        "source": source_label,
+                        "kineEffectId": eff.get("id"),
+                        "kineSelector": selector,
+                        "kineIrVersion": 1,
+                        "kineBuildHashValid": hash_ok,
+                        "keys": list(keys),
+                    }
+                else:
+                    existing_keys = merged_channels[prop]["keys"]
+                    by_time = {Fraction(k["time"]["num"], k["time"]["den"]): k for k in existing_keys}
+                    for nk in keys:
+                        tk = Fraction(nk["time"]["num"], nk["time"]["den"])
+                        # Keep existing arriving easing at segment join boundary if nk is offset 0 ("linear")
+                        if tk in by_time and nk.get("easing") == "linear" and by_time[tk].get("easing") != "linear":
+                            by_time[tk]["value"] = nk["value"]
+                        else:
+                            by_time[tk] = nk
+                    merged_channels[prop]["keys"] = [by_time[t] for t in sorted(by_time.keys())]
+
+    return list(merged_channels.values())
 
 
 def export_vir_to_kine_ir(vir: Dict[str, Any]) -> Dict[str, Any]:
@@ -167,13 +280,6 @@ def export_vir_to_kine_ir(vir: Dict[str, Any]) -> Dict[str, Any]:
 
     proj = vir.get("project", {})
     fps = proj.get("fps", {"num": 30, "den": 1})
-    rev_map = {
-        "linear": "linear",
-        "in-cubic": "ease-in",
-        "out-cubic": "ease-out",
-        "in-out-cubic": "ease-in-out",
-        "step": "step-end",
-    }
 
     kine_scenes: List[Dict[str, Any]] = []
     for scene in vir.get("scenes", []):
@@ -186,53 +292,63 @@ def export_vir_to_kine_ir(vir: Dict[str, Any]) -> Dict[str, Any]:
             keys = tr.get("keys", [])
             if len(keys) < 2:
                 continue
-            t0 = _parse_kine_rational(keys[0].get("time", {"num": 0, "den": 1}))
-            t1 = _parse_kine_rational(keys[-1].get("time", {"num": 0, "den": 1}))
-            dur = t1 - t0
-            if dur <= 0:
-                continue
             prop = str(tr.get("property", "opacity"))
             node_name = str(tr.get("node", "node"))
-            raw_last = str(keys[-1].get("easing", "linear")).strip()
-            raw_lower = raw_last.lower()
-            easing_obj: Dict[str, Any]
-            if raw_lower.startswith("cubic-bezier(") and raw_lower.endswith(")"):
-                pts_str = raw_lower[len("cubic-bezier(") : -1].split(",")
-                if len(pts_str) == 4:
-                    try:
-                        pts = [float(p.strip()) for p in pts_str]
-                        easing_obj = {
-                            "kind": "bezier",
-                            "css": f"cubic-bezier({pts[0]}, {pts[1]}, {pts[2]}, {pts[3]})",
-                            "points": pts,
-                        }
-                    except ValueError:
-                        easing_obj = {"kind": "css", "css": "linear"}
-                else:
-                    easing_obj = {"kind": "css", "css": "linear"}
-            else:
-                last_easing = rev_map.get(raw_lower, "linear")
-                easing_obj = {"kind": "css", "css": last_easing}
-            kfs: List[Dict[str, Any]] = []
-            for k in keys:
-                tk = _parse_kine_rational(k.get("time", {"num": 0, "den": 1}))
-                offset = float((tk - t0) / dur)
-                kfs.append({
-                    "offset": max(0.0, min(1.0, offset)),
-                    "style": {prop: str(k.get("value"))},
+            arriving_easings = [str(k.get("easing", "linear")).strip() for k in keys[1:]]
+
+            if len(set(arriving_easings)) <= 1:
+                # Single uniform-easing effect across all keyframes
+                t0 = _parse_kine_rational(keys[0].get("time", {"num": 0, "den": 1}))
+                t1 = _parse_kine_rational(keys[-1].get("time", {"num": 0, "den": 1}))
+                dur = t1 - t0
+                if dur <= 0:
+                    continue
+                easing_obj = _vsl_easing_to_kine_obj(arriving_easings[-1])
+                kfs: List[Dict[str, Any]] = []
+                for k in keys:
+                    tk = _parse_kine_rational(k.get("time", {"num": 0, "den": 1}))
+                    offset = float((tk - t0) / dur)
+                    kfs.append({
+                        "offset": max(0.0, min(1.0, offset)),
+                        "style": {prop: _format_vir_value_for_kine(k.get("value"))},
+                    })
+                effects.append({
+                    "id": f"{scene.get('id', 'scene')}.{node_name}.{prop}.{idx}",
+                    "selector": f"#{node_name}",
+                    "start": {"n": str(t0.numerator), "d": str(t0.denominator)},
+                    "duration": {"n": str(dur.numerator), "d": str(dur.denominator)},
+                    "iterations": 1,
+                    "easing": easing_obj,
+                    "keyframes": kfs,
+                    "fill": "both",
+                    "direction": "normal",
+                    "reducedMotion": "instant",
                 })
-            effects.append({
-                "id": f"{scene.get('id', 'scene')}.{node_name}.{prop}.{idx}",
-                "selector": f"#{node_name}",
-                "start": {"n": str(t0.numerator), "d": str(t0.denominator)},
-                "duration": {"n": str(dur.numerator), "d": str(dur.denominator)},
-                "iterations": 1,
-                "easing": easing_obj,
-                "keyframes": kfs,
-                "fill": "both",
-                "direction": "normal",
-                "reducedMotion": "instant",
-            })
+            else:
+                # Multi-segment track with distinct per-segment easings -> emit lossless per-segment effects
+                for seg_i in range(len(keys) - 1):
+                    ka, kb = keys[seg_i], keys[seg_i + 1]
+                    ta = _parse_kine_rational(ka.get("time", {"num": 0, "den": 1}))
+                    tb = _parse_kine_rational(kb.get("time", {"num": 0, "den": 1}))
+                    seg_dur = tb - ta
+                    if seg_dur <= 0:
+                        continue
+                    easing_obj = _vsl_easing_to_kine_obj(str(kb.get("easing", "linear")))
+                    effects.append({
+                        "id": f"{scene.get('id', 'scene')}.{node_name}.{prop}.{idx}.s{seg_i}",
+                        "selector": f"#{node_name}",
+                        "start": {"n": str(ta.numerator), "d": str(ta.denominator)},
+                        "duration": {"n": str(seg_dur.numerator), "d": str(seg_dur.denominator)},
+                        "iterations": 1,
+                        "easing": easing_obj,
+                        "keyframes": [
+                            {"offset": 0.0, "style": {prop: _format_vir_value_for_kine(ka.get("value"))}},
+                            {"offset": 1.0, "style": {prop: _format_vir_value_for_kine(kb.get("value"))}},
+                        ],
+                        "fill": "both",
+                        "direction": "normal",
+                        "reducedMotion": "instant",
+                    })
 
         kine_scenes.append({
             "id": str(scene.get("id", "scene")),
@@ -288,7 +404,7 @@ def load_kine_tracks(
         try:
             data = json.loads(text)
             if isinstance(data, dict) and data.get("irVersion") == 1:
-                return _lower_kine_ir_v1(data, target_node, str(kine_path))
+                return _lower_kine_ir_v1(data, target_node, str(kine_path), diags=diags, span=span)
             for tr in data.get("tracks", []):
                 prop = tr.get("property", "opacity")
                 keys = tr.get("keys", [])

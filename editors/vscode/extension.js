@@ -4,8 +4,10 @@ const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
 let client;
 
 function activate(context) {
+  const configured = vscode.workspace.getConfiguration("vsl").get("pythonPath");
+  const defaultPy = process.platform === "win32" ? "python" : "python3";
   const serverOptions = {
-    command: "python3",
+    command: configured && configured.trim() ? configured.trim() : defaultPy,
     args: ["-m", "vsl", "lsp"],
     transport: TransportKind.stdio,
   };

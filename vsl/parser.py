@@ -7,10 +7,7 @@ from typing import List, Optional, Union
 
 from .diagnostics import DiagnosticBag, Span
 from .lexer import Token, tokenize
-
-
-MAX_NESTING_DEPTH = 64
-MAX_NODES = 50_000
+from .security import MAX_AST_DEPTH as MAX_NESTING_DEPTH, MAX_NODES
 
 
 # --- AST Nodes ---
@@ -448,10 +445,22 @@ class Parser:
             if self.peek().kind == "IDENT" and self.peek().value == "ease" and self.peek(1).kind == "LPAREN":
                 self.advance()  # ease
                 self.advance()  # (
-                ease_ident = self.expect("IDENT", "easing function name (e.g. out-cubic)")
-                self.expect("RPAREN", "')'")
-                if ease_ident is not None:
-                    easing = ease_ident.value
+                if self.peek().kind == "IDENT" and self.peek().value == "cubic-bezier" and self.peek(1).kind == "LPAREN":
+                    self.advance()  # cubic-bezier
+                    self.advance()  # (
+                    pts_vals = self._parse_value_list(stop_kinds=("RPAREN", "EOF"))
+                    self.expect("RPAREN", "')'")
+                    self.expect("RPAREN", "')'")
+                    pts_strs = [pv.raw for pv in pts_vals if isinstance(pv, NumberExpr)]
+                    if len(pts_vals) == 4 and len(pts_strs) == 4:
+                        easing = f"cubic-bezier({', '.join(pts_strs)})"
+                    else:
+                        self.diags.error("VSL-PARSE-010", "cubic-bezier() requires 4 numeric control points.", kw.span)
+                else:
+                    ease_ident = self.expect("IDENT", "easing function name (e.g. out-cubic or cubic-bezier(...))")
+                    self.expect("RPAREN", "')'")
+                    if ease_ident is not None:
+                        easing = ease_ident.value
                 break
             val = self._parse_value()
             if val is None:

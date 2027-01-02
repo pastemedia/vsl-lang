@@ -18,24 +18,28 @@ vsl inspect promo.mp4 --json
 
 ## CLI Commands
 
-- `vsl init --template vertical-promo` — Scaffold a starter VSL project
+- `vsl init [--template vertical-promo|title-card|lower-third|explainer-30s]` — Scaffold a starter VSL project
 - `vsl check <file> [--strict] [--json]` — Parse, type-check, and emit structured diagnostics
-- `vsl fmt <file> [--write]` — Canonical lossless source formatting
-- `vsl lock <file>` — Write SHA-256 asset lockfile (`*.vsl.lock.json`)
+- `vsl fmt <file> [--write]` — Canonical source formatting (including `cubic-bezier(...)` & scoped tracks)
+- `vsl lock <file>` — Write SHA-256 asset lockfile (`*.vsl.lock.json`, including `@import` modules)
 - `vsl compile <file> --out <file.vir>` — Compile to versioned Video IR (`.vir`)
-- `vsl preview <file> --frame <n> --out <out.png>` — Render a single deterministic frame
-- `vsl render <file> --format frames|mp4|webm --out <path>` — Render frames or encode video with FFmpeg + Rec.709 color tagging
+- `vsl export-kine <file> --out <file.kine.ir.json>` — Export tracks to lossless `KineIR v1` with SHA-256 `buildHash`
+- `vsl preview <file> [--frame <n>] --out <out.png>` — Render a single deterministic frame
+- `vsl audit <file> --out <sheet.png>` — Render first, middle, last, and cut-adjacent visual review contact sheet
+- `vsl render <file> [--format frames|mp4|webm] [--target-lufs -16] --out <path>` — Render frames or encode video with ITU-R BS.1770-4 loudness & post-encode A/V sync QC
 - `vsl patch <file> <changes.vpatch.json> [--dry-run]` — Transactional AI edits with `expectedRevision` hash check
-- `vsl inspect <media> --json` — Independent `ffprobe` QC report
-- `vsl pack <file> --out <file.vpack>` — Bundle portable ZIP project with manifest & security checks
-- `vsl schema --out <schema.json>` — Export JSON Schema from the property registry
-- `vsl lsp` — Run zero-dependency JSON-RPC 2.0 Language Server over stdio
-- `vsl studio` — Launch 100% offline local VSL Studio IDE (`http://127.0.0.1:8765/`)
+- `vsl inspect <media> [--expected-duration <sec>] [--json]` — Independent `ffprobe` & A/V sync drift QC report
+- `vsl pack <file> --out <file.vpack>` — Bundle portable ZIP project with manifest, `@import` modules & security checks
+- `vsl continuity <file> [--json]` — Audit persistent `actor` wardrobe, rig-revision, voice, and pose continuity across cuts
+- `vsl doctor [--json]` — Report installed rendering/encoding dependencies and HarfBuzz/RAQM script shaping readiness
+- `vsl schema [--out <schema.json>]` — Export JSON Schema from the property registry
+- `vsl lsp` — Run zero-dependency JSON-RPC 2.0 Language Server (`diagnostics`, `hover`, `completion`, `formatting`) over stdio
+- `vsl studio [--host 127.0.0.1] [--port 8765]` — Launch 100% offline local VSL Studio IDE with CSRF/DNS-rebinding guards
 
 ## Architecture
 
-- **Python Reference Toolchain (`vsl/`)**: Complete lexer, recursive-descent parser, canonical formatter, exact rational timeline (`fractions.Fraction`), style cascade, VIR compiler, linear-sRGB CPU 2D reference renderer, HarfBuzz/RAQM text shaping, WAV audio mixer, FFmpeg encoder + `ffprobe` QC, transactional patch engine, `.vpack` bundler, LSP server, and offline Studio IDE.
-- **Rust Core Starter (`crates/` + `sdk/include/vsl.h`)**: Multi-crate workspace (`vsl-types`, `vsl-syntax`, `vsl-sdk`) mirroring the Master Plan repository structure with C ABI header.
+- **Python Reference Toolchain (`vsl/`)**: Zero-dependency core (lexer, bounded recursive-descent parser, canonical formatter, exact rational timeline, scoped/additive track evaluator, VIR compiler, transactional patch engine, `.vpack` bundler, `KineIR v1` & `GIR v0.2` adapters, continuity auditor, and LSP server) plus optional `[render]`/`[svg]` engines (linear-sRGB CPU 2D reference renderer, 3D z-buffer glTF/GLB rasterizer, HarfBuzz/RAQM text shaping, persistent-pipe FFmpeg footage decoder, ITU-R BS.1770-4 WAV mixer, FFmpeg encoder + `ffprobe` A/V sync QC, and Studio IDE).
+- **Rust Core Workspace (`crates/` + `sdk/include/vsl.h`)**: Multi-crate workspace (`vsl-types`, `vsl-syntax`, `vsl-vir`, `vsl-sdk`, `vsl-cli`) with exact `i128`-backed rational timing, UTF-8-safe bounded parser, canonical VIR summary compiler, and panic-free `extern "C"` ABI.
 - **Spec & Schemas (`grammar/`, `schemas/`)**: Frozen G0 EBNF grammar and registry-generated JSON Schema.
 
 ## Testing

@@ -13,16 +13,18 @@ from .diagnostics import DiagnosticBag
 from .formatter import format_module
 from .parser import (
     BlockNode,
+    CallExpr,
     Declaration,
     DimensionExpr,
     Keyframe,
     Module,
+    NumberExpr,
     PathExpr,
     TrackNode,
     parse_source,
 )
 from .semantics import compile_source
-from .types import parse_fraction_decimal
+from .types import FrameRate, parse_fraction_decimal
 
 
 def sha256_text(text: str) -> str:
@@ -33,7 +35,31 @@ def _escape_vsl_string(raw: str) -> str:
     return raw.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
 
 
-def _time_expr_to_seconds(expr: Any) -> Optional[Fraction]:
+def _extract_module_fps(module: Module) -> FrameRate:
+    video = next((n for n in module.nodes if n.kind == "video"), None)
+    if video is not None:
+        decl = next((d for d in video.declarations if d.name == "fps" and d.values), None)
+        if decl is not None:
+            v = decl.values[0]
+            if isinstance(v, NumberExpr):
+                try:
+                    f = parse_fraction_decimal(v.raw)
+                    if f > 0:
+                        return FrameRate(f.numerator, f.denominator)
+                except Exception:
+                    pass
+            if isinstance(v, CallExpr) and v.name == "ratio" and len(v.args) == 2:
+                if isinstance(v.args[0], NumberExpr) and isinstance(v.args[1], NumberExpr):
+                    try:
+                        n, d = int(v.args[0].raw), int(v.args[1].raw)
+                        if n > 0 and d > 0:
+                            return FrameRate(n, d)
+                    except Exception:
+                        pass
+    return FrameRate(30, 1)
+
+
+def _time_expr_to_seconds(expr: Any, fps: Optional[FrameRate] = None) -> Optional[Fraction]:
     if not isinstance(expr, DimensionExpr):
         return None
     try:
@@ -44,20 +70,19 @@ def _time_expr_to_seconds(expr: Any) -> Optional[Fraction]:
         return val
     if expr.unit == "ms":
         return val / Fraction(1000, 1)
-    if expr.unit == "f":
-        # Exact frame comparisons handled by unit match fallback when fps unknown
-        return None
+    if expr.unit == "f" and fps is not None:
+        return val * Fraction(fps.den, fps.num)
     return None
 
 
-def _times_match(a: DimensionExpr, b: DimensionExpr) -> bool:
+def _times_match(a: DimensionExpr, b: DimensionExpr, fps: Optional[FrameRate] = None) -> bool:
     if a.unit == b.unit:
         try:
             return parse_fraction_decimal(a.raw) == parse_fraction_decimal(b.raw)
         except Exception:
             return a.raw == b.raw
-    sa = _time_expr_to_seconds(a)
-    sb = _time_expr_to_seconds(b)
+    sa = _time_expr_to_seconds(a, fps)
+    sb = _time_expr_to_seconds(b, fps)
     if sa is not None and sb is not None:
         return sa == sb
     return False
@@ -125,15 +150,21 @@ def _find_node_by_path(module: Module, target_path: str) -> Optional[BlockNode]:
     return found
 
 
-def _find_track_by_path(module: Module, target_path: str) -> Optional[TrackNode]:
-    # Format: "promo/opening/headline.opacity" -> scene path "promo/opening", track target "headline.opacity"
-    parts = target_path.split("/")
-    if len(parts) < 2:
-        return None
-    scene_path = "/".join(parts[:-1])
-    track_target = parts[-1]
-    scene = _find_node_by_path(module, scene_path)
+def _resolve_scene_and_track_dotted(module: Module, target_path: str) -> Tuple[Optional[BlockNode], str]:
+    """Split 'video/scene/group/node.prop' or 'video/scene/group.node.prop' into (scene_node, 'group.node.prop')."""
+    parts = [p for p in target_path.split("/") if p]
+    if len(parts) < 3:
+        return None, ""
+    scene = _find_node_by_path(module, "/".join(parts[:2]))
     if scene is None:
+        return None, ""
+    rem = ".".join(parts[2:])
+    return scene, rem
+
+
+def _find_track_by_path(module: Module, target_path: str) -> Optional[TrackNode]:
+    scene, track_target = _resolve_scene_and_track_dotted(module, target_path)
+    if scene is None or not track_target:
         return None
     return next((t for t in scene.tracks if t.target.dotted == track_target), None)
 
@@ -170,6 +201,7 @@ def apply_patch_text(
         return {"ok": False, "error": "PARSE_ERROR", "diagnostics": p_diags.to_list()}
 
     working = copy.deepcopy(module)
+    fps = _extract_module_fps(working)
     ops = patch.get("operations", [])
     applied: List[Dict[str, Any]] = []
     affected_targets: List[str] = []
@@ -220,7 +252,7 @@ def apply_patch_text(
                 t_expr = _parse_time_fragment(time_str)
                 vals = _parse_value_fragment(op["value"])
                 easing = op.get("easing")
-                matched_keys = [k for k in track.keys if _times_match(k.time, t_expr)]
+                matched_keys = [k for k in track.keys if _times_match(k.time, t_expr, fps)]
                 if not matched_keys:
                     return {"ok": False, "error": "KEY_NOT_FOUND", "operationIndex": idx, "target": target, "time": time_str}
                 matched_keys[0].values = vals
@@ -230,13 +262,9 @@ def apply_patch_text(
                 affected_targets.append(target)
 
             elif kind == "edit-track":
-                parts = target.split("/")
-                if len(parts) < 2:
-                    return {"ok": False, "error": "INVALID_TRACK_TARGET", "operationIndex": idx, "target": target}
-                scene = _find_node_by_path(working, "/".join(parts[:-1]))
-                if scene is None:
+                scene, track_target = _resolve_scene_and_track_dotted(working, target)
+                if scene is None or not track_target:
                     return {"ok": False, "error": "TARGET_NOT_FOUND", "operationIndex": idx, "target": target}
-                track_target = parts[-1]
                 raw_keys = op.get("keys")
                 if not isinstance(raw_keys, list) or not raw_keys:
                     return {"ok": False, "error": "INVALID_TRACK_KEYS", "operationIndex": idx}

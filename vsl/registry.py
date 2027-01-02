@@ -91,6 +91,7 @@ PROPERTIES: Dict[str, PropertySpec] = {
     "codec": PropertySpec("codec", "enum", default="h264", allowed_values=("h264", "vp9", "png", "pcm"), animatable=False, description="Video/audio codec."),
     "color": PropertySpec("color", "color_or_profile", default="rec709", description="Output color profile (rec709/srgb) or light/material color."),
     "audio-rate": PropertySpec("audio-rate", "freq", default=48000, animatable=False, description="Audio sample rate in Hz."),
+    "target-lufs": PropertySpec("target-lufs", "scalar", default=None, min_value=-60.0, max_value=0.0, animatable=False, profile="0.2", description="Integrated loudness normalization target in LUFS (ITU-R BS.1770-4)."),
     # v0.2 Audio / Motion / Transition / 2.5D
     "target": PropertySpec("target", "ref", default=None, animatable=False, profile="0.2", description="Target node reference."),
     "gain": PropertySpec("gain", "scalar", default=1.0, min_value=0.0, max_value=4.0, profile="0.2", description="Linear audio gain."),
@@ -111,6 +112,7 @@ PROPERTIES: Dict[str, PropertySpec] = {
     "space": PropertySpec("space", "enum", default="screen-2d", allowed_values=("screen-2d", "parallax-2.5d", "world-3d"), animatable=False, profile="0.2", description="Scene coordinate space."),
     "position": PropertySpec("position", "vec3", default=[0.0, 0.0, 0.0], profile="0.3", backend="adapter-3d", description="3D world position vec3(x, y, z)."),
     "clip": PropertySpec("clip", "string", default="", animatable=False, profile="0.3", backend="adapter-3d", description="Animation clip name inside 3D model."),
+    "material": PropertySpec("material", "ref", default=None, animatable=False, profile="0.3", backend="adapter-3d", description="Referenced 3D material node."),
     "focal-length": PropertySpec("focal-length", "lens_length", default=35.0, min_value=1.0, profile="0.3", backend="adapter-3d", description="Camera lens focal length in mm."),
     "sensor-width": PropertySpec("sensor-width", "lens_length", default=36.0, min_value=1.0, profile="0.3", backend="adapter-3d", description="Camera sensor width in mm."),
     "near": PropertySpec("near", "world_distance", default=0.05, min_value=0.001, profile="0.3", backend="adapter-3d", description="Camera near clipping plane."),
@@ -135,7 +137,7 @@ NODES: Dict[str, NodeSpec] = {
     ),
     "output": NodeSpec(
         "output", "Delivery encoding profile", "0.1",
-        properties=("format", "codec", "color", "audio-rate"),
+        properties=("format", "codec", "color", "audio-rate", "target-lufs"),
     ),
     "scene": NodeSpec(
         "scene", "Timed composition interval", "0.1",
@@ -144,12 +146,12 @@ NODES: Dict[str, NodeSpec] = {
     ),
     "layer": NodeSpec(
         "layer", "Compositing layer container", "0.1",
-        allowed_children=("layer", "group", "rect", "path", "image", "text", "graphic"),
+        allowed_children=("layer", "group", "rect", "path", "image", "text", "graphic", "clip", "mask", "adjustment"),
         properties=("at", "size", "opacity", "rotation", "scale", "z-index", "blend", "clip-content", "class"),
     ),
     "group": NodeSpec(
         "group", "Grouped transform container", "0.1",
-        allowed_children=("group", "rect", "path", "image", "text", "graphic"),
+        allowed_children=("group", "rect", "path", "image", "text", "graphic", "clip", "mask", "adjustment"),
         properties=("at", "size", "opacity", "rotation", "scale", "z-index", "blend", "clip-content", "class"),
     ),
     "rect": NodeSpec(
@@ -178,7 +180,7 @@ NODES: Dict[str, NodeSpec] = {
     ),
     "clip": NodeSpec(
         "clip", "Time-based video footage clip", "0.2",
-        properties=("src", "at", "size", "fit", "start", "duration", "trim-start", "rate", "opacity", "z-index", "blend", "class"),
+        properties=("src", "at", "size", "fit", "start", "duration", "trim-start", "rate", "opacity", "rotation", "scale", "z-index", "blend", "class"),
     ),
     "audio": NodeSpec(
         "audio", "Timed audio track", "0.2",
@@ -198,8 +200,8 @@ NODES: Dict[str, NodeSpec] = {
     ),
     "plane": NodeSpec(
         "plane", "2.5D parallax plane", "0.2",
-        allowed_children=("rect", "image", "text", "graphic", "group"),
-        properties=("at", "size", "depth", "opacity", "z-index", "class"),
+        allowed_children=("rect", "image", "text", "graphic", "group", "clip", "mask", "adjustment"),
+        properties=("at", "size", "depth", "opacity", "rotation", "scale", "z-index", "class"),
     ),
     "camera": NodeSpec(
         "camera", "2.5D or 3D camera", "0.2",
@@ -208,7 +210,7 @@ NODES: Dict[str, NodeSpec] = {
     ),
     "model": NodeSpec(
         "model", "3D glTF/USD model asset", "0.3",
-        properties=("src", "position", "rotation", "scale", "clip", "opacity"),
+        properties=("src", "position", "rotation", "scale", "clip", "material", "color", "opacity"),
         backend="adapter-3d",
     ),
     "light": NodeSpec(

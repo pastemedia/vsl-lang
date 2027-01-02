@@ -23,6 +23,19 @@
         "scopeName": "source.vsl",
         "path": "./syntaxes/vsl.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "VSL",
+      "properties": {
+        "vsl.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Python interpreter path used to launch `python -m vsl lsp`."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
   }
 }

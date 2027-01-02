@@ -120,15 +120,37 @@ JSON_SCENE_GRAPH = json.dumps({
 }, indent=2)
 
 
+try:
+    import tiktoken  # type: ignore[import-not-found]
+
+    _TIKTOKEN_ENC = tiktoken.get_encoding("cl100k_base")
+except Exception:
+    _TIKTOKEN_ENC = None
+
+
+def _approx_tokens(text: str) -> int:
+    """Deterministic BPE-like token count proxy (words + punctuation + numbers)."""
+    return len(re.findall(r"[A-Za-z_][A-Za-z0-9_-]*|[0-9]+(?:\.[0-9]+)?|#[0-9A-Fa-f]+|[^\sA-Za-z0-9_]", text))
+
+
+def _count_tokens(text: str) -> Dict[str, Optional[int]]:
+    return {
+        "proxy": _approx_tokens(text),
+        "cl100k_base": len(_TIKTOKEN_ENC.encode(text)) if _TIKTOKEN_ENC is not None else None,
+    }
+
+
 def _bench_source(name: str, src: str) -> Dict[str, Any]:
     t0 = time.perf_counter()
     vir, diags = compile_source(src, strict=True)
     compile_ms = (time.perf_counter() - t0) * 1000.0
+    tok = _count_tokens(src)
     return {
         "scenario": name,
         "bytes": len(src.encode("utf-8")),
         "lines": len(src.splitlines()),
-        "tokens": _approx_tokens(src),
+        "tokens": tok["proxy"],
+        "bpeTokens": tok["cl100k_base"],
         "compileMs": round(compile_ms, 3),
         "compileOk": not diags.has_errors,
         "frameCount": vir["project"]["frameCount"],
@@ -149,6 +171,59 @@ def _make_dialogue_storyboard(shots: int = 10) -> str:
     return "@version 0.1;\n\nvideo storyboard10 {\n  size: 1920px 1080px;\n  fps: 24;\n  duration: 20s;\n  background: #11151A;\n\n" + "\n\n".join(scenes) + "\n}\n"
 
 
+SHORT_FILM_VSL = """@version 0.3;
+
+video short_film {
+  size: 1920px 1080px;
+  fps: 24;
+  duration: 18s;
+  background: #0D1117;
+
+  scene dawn_establishing {
+    start: 0s;
+    duration: 6.5s;
+    space: parallax-2.5d;
+    camera cam { at: 0px 0px; }
+    plane sky {
+      depth: 0.2;
+      rect horizon { at: 0% 0%; size: 100% 100%; fill: #1B2738; }
+    }
+    plane ridge {
+      depth: 0.8;
+      text loc { content: "IMPHAL VALLEY — DAWN"; at: 120px 880px; size: 900px 90px; font-family: "Inter"; font-size: 42px; fill: #FFC860; }
+    }
+    actor hero { identity: "tomba"; wardrobe: "field-coat"; rig-revision: "rig-v1"; voice: "tomba-v1"; pose: "walking"; }
+    track cam.at { key 0s: 0px 0px; key 6s: 40px 0px ease(cubic-bezier(0.22, 1.0, 0.36, 1.0)); }
+  }
+
+  scene workshop_cut {
+    start: 6s;
+    duration: 6.5s;
+    group hud {
+      at: 100px 100px;
+      size: 600px 200px;
+      rect badge { at: 0px 0px; size: 100% 100%; fill: #161B22; radius: 16px; }
+      text label { content: "PRESS ROOM"; at: 24px 64px; size: 540px 80px; font-family: "Inter"; font-size: 40px; fill: white; }
+    }
+    actor hero { identity: "tomba"; wardrobe: "field-coat"; rig-revision: "rig-v1"; voice: "tomba-v1"; continuity: "dawn_establishing"; pose: "inspecting"; }
+    adjustment grade { preset: cinematic-warm; opacity: 0.75; }
+    track hud.badge.opacity { key 0s: 0; key 0.8s: 1 ease(out-cubic); }
+  }
+
+  scene closing_credits {
+    start: 12s;
+    duration: 6s;
+    text title { content: "STYLE THE SCENE. DIRECT THE TIME."; at: 200px 480px; size: 1520px 140px; font-family: "Inter"; font-size: 56px; align: center; fill: white; }
+    track title.opacity { key 0s: 0; key 1s: 1 ease(out-cubic); key 5s: 1; key 6s: 0; }
+  }
+
+  transition dissolve_1 { kind: crossfade; from: dawn_establishing; to: workshop_cut; start: 6s; duration: 0.5s; }
+  transition wipe_2 { kind: wipe-left; from: workshop_cut; to: closing_credits; start: 12s; duration: 0.5s; }
+  output master { format: mp4; codec: h264; color: rec709; audio-rate: 48000Hz; target-lufs: -16; }
+}
+"""
+
+
 def run_benchmark() -> Dict[str, Any]:
     t0 = time.perf_counter()
     vir, diags = compile_source(VSL_PROMO, strict=True)
@@ -165,17 +240,20 @@ def run_benchmark() -> Dict[str, Any]:
     patch_res = apply_patch_text(VSL_PROMO, patch_payload, dry_run=True)
     patch_ms = (time.perf_counter() - t1) * 1000.0
 
-    vsl_tok = _approx_tokens(VSL_PROMO)
-    html_tok = _approx_tokens(HTML_PROMO)
-    json_tok = _approx_tokens(JSON_SCENE_GRAPH)
+    vsl_tok_info = _count_tokens(VSL_PROMO)
+    html_tok_info = _count_tokens(HTML_PROMO)
+    json_tok_info = _count_tokens(JSON_SCENE_GRAPH)
+    vsl_tok = vsl_tok_info["proxy"] or 0
+    html_tok = html_tok_info["proxy"] or 0
+    json_tok = json_tok_info["proxy"] or 0
 
     return {
         "benchmark": "15s-vertical-promo-3-scenes",
-        "tokenizer": "deterministic-regex-proxy-v1",
+        "tokenizer": "tiktoken-cl100k_base+regex-proxy" if _TIKTOKEN_ENC is not None else "deterministic-regex-proxy-v1",
         "representations": {
-            "vsl": {"bytes": len(VSL_PROMO.encode("utf-8")), "lines": len(VSL_PROMO.splitlines()), "tokens": vsl_tok},
-            "html_css_js": {"bytes": len(HTML_PROMO.encode("utf-8")), "lines": len(HTML_PROMO.splitlines()), "tokens": html_tok},
-            "json_scene_graph": {"bytes": len(JSON_SCENE_GRAPH.encode("utf-8")), "lines": len(JSON_SCENE_GRAPH.splitlines()), "tokens": json_tok},
+            "vsl": {"bytes": len(VSL_PROMO.encode("utf-8")), "lines": len(VSL_PROMO.splitlines()), "tokens": vsl_tok, "bpeTokens": vsl_tok_info["cl100k_base"]},
+            "html_css_js": {"bytes": len(HTML_PROMO.encode("utf-8")), "lines": len(HTML_PROMO.splitlines()), "tokens": html_tok, "bpeTokens": html_tok_info["cl100k_base"]},
+            "json_scene_graph": {"bytes": len(JSON_SCENE_GRAPH.encode("utf-8")), "lines": len(JSON_SCENE_GRAPH.splitlines()), "tokens": json_tok, "bpeTokens": json_tok_info["cl100k_base"]},
         },
         "vslVsHtmlTokenRatio": round(vsl_tok / max(1, html_tok), 3),
         "vslVsJsonTokenRatio": round(vsl_tok / max(1, json_tok), 3),
@@ -189,6 +267,7 @@ def run_benchmark() -> Dict[str, Any]:
             _bench_source("15s-vertical-promo", VSL_PROMO),
             _bench_source("30s-explainer", get_template("explainer-30s")),
             _bench_source("10-shot-dialogue-storyboard", _make_dialogue_storyboard(10)),
+            _bench_source("multi-scene-short-film", SHORT_FILM_VSL),
         ],
     }
 

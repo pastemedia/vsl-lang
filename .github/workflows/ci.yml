@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   python-core:
     runs-on: ubuntu-latest
@@ -14,7 +17,12 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -e .
-      - run: python3 -m unittest tests/test_security_audit.py tests/test_kine_interop.py tests/test_v03_upgrades.py tests/test_ecosystem_golden.py -v
+      - run: |
+          vsl --version
+          vsl doctor --json
+          vsl check examples/ecosystem_golden/film.vsl --json
+          vsl schema > /dev/null
+      - run: python3 -m unittest tests/test_security_audit.py tests/test_kine_interop.py tests/test_v03_upgrades.py tests/test_ecosystem_golden.py tests/test_audit_remediation.py -v
   python-conformance:
     runs-on: ubuntu-latest
     steps:
@@ -22,7 +30,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-inter libcairo2-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-inter fonts-noto-core fonts-noto-extra libcairo2-dev pkg-config
       - run: pip install -e '.[all]'
       - run: python3 -m unittest discover -s tests -v
   rust-core:

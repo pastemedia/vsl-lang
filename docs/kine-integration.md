@@ -14,9 +14,9 @@ VSL integrates with **[Kine (`pastemedia/kine-lang`)](https://github.com/pasteme
 | Field | `KineIR v1` (`kine-lang`) | VSL VIR (`vsl-lang`) |
 |---|---|---|
 | Rational time | `{"n": "1", "d": "2"}` (stringified BigInt) | `{"num": 1, "den": 2, "seconds": 0.5}` |
-| Effect timing | `container.start + effect.start + effect.duration * keyframe.offset` | Sorted track keyframes with exact `Fraction` times |
-| Easing | `{"kind": "bezier", "css": "ease-out", "points": [...]}` | Mapped to `linear`, `in-cubic`, `out-cubic`, `in-out-cubic`, `step` |
-| Integrity hash | `buildHash` (64-char hex SHA-256) | `sourceHash` (`sha256:...`) |
+| Effect timing | `container.start + effect.start + effect.duration * keyframe.offset` | Sorted track keyframes with exact `Fraction` times & multi-segment join |
+| Easing | `{"kind": "bezier" \| "css", "css": "...", "points": [x1, y1, x2, y2]}` | Lossless `cubic-bezier(x1, y1, x2, y2)` round-trip plus named presets (`in-quad`..`out-expo`) |
+| Integrity hash | `buildHash` (64-char hex SHA-256) | Verified on load (`VSL-ADAPT-005` diagnostic warning on mismatch); emitted on `export-kine` |
 
 ## Usage
 

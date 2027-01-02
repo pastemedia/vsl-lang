@@ -30,6 +30,23 @@ def _sha256_file(path: Path) -> str:
     return "sha256:" + h.hexdigest()
 
 
+def _collect_vir_fonts(vir: Dict[str, Any]) -> List[str]:
+    fonts: set[str] = set()
+
+    def walk(nodes: List[Dict[str, Any]]) -> None:
+        for n in nodes:
+            if n.get("kind") == "text":
+                fam = n.get("properties", {}).get("font-family")
+                if isinstance(fam, str) and fam.strip():
+                    fonts.add(fam.strip())
+            if n.get("children"):
+                walk(n["children"])
+
+    for sc in vir.get("scenes", []):
+        walk(sc.get("nodes", []))
+    return sorted(fonts)
+
+
 def create_lockfile(vsl_path: Path) -> Dict[str, Any]:
     """Compile VSL file and write deterministic `<stem>.vsl.lock.json`."""
     vir, diags = compile_file(vsl_path, strict=True)
@@ -55,25 +72,43 @@ def create_lockfile(vsl_path: Path) -> Dict[str, Any]:
 
     lock_path = vsl_path.with_suffix(".vsl.lock.json")
     lock_path.write_text(json.dumps(lock, indent=2), encoding="utf-8")
-    return {"lockPath": str(lock_path), "lock": lock}
+    return {"lockPath": str(lock_path), "lock": lock, "vir": vir}
 
 
 def pack_vpack(vsl_path: Path, out_vpack: Path) -> Dict[str, Any]:
     """Bundle VSL source, locked assets, and manifest into a portable .vpack ZIP."""
+    from . import __version__
+
     lock_res = create_lockfile(vsl_path)
     lock = lock_res["lock"]
+    vir = lock_res["vir"]
     base_dir = vsl_path.parent.resolve()
+
+    proj = vir.get("project", {})
+    out_props = (vir.get("outputs") or [{}])[0].get("properties", {})
+    delivery_color = out_props.get("color", "rec709")
+    if not isinstance(delivery_color, str):
+        delivery_color = "rec709"
+    used_features = vir.get("capabilities", {}).get("usedFeatures", ["cpu-2d"])
+    req_profile = "adapter-3d" if "world-3d" in used_features else "cpu-2d"
 
     manifest = {
         "vpackVersion": VPACK_VERSION,
         "entry": vsl_path.name,
         "sourceHash": lock["sourceHash"],
         "remoteAccessPolicy": "deny",
-        "colorProfile": {"working": "linear-srgb", "delivery": "rec709"},
-        "fonts": [],
+        "colorProfile": {
+            "working": str(proj.get("workingColor", "linear-srgb")),
+            "delivery": delivery_color,
+        },
+        "fonts": _collect_vir_fonts(vir),
         "license": "unspecified",
-        "provenance": {"tool": "vsl-lang", "format": "vpack/0.1"},
-        "rendererRequirements": {"profile": "cpu-2d", "minVslVersion": "0.1"},
+        "provenance": {"tool": "vsl-lang", "toolVersion": __version__, "format": f"vpack/{VPACK_VERSION}"},
+        "rendererRequirements": {
+            "profile": req_profile,
+            "minVslVersion": str(vir.get("vslVersion", "0.1")),
+            "usedFeatures": used_features,
+        },
         "assets": lock["assets"],
     }
 

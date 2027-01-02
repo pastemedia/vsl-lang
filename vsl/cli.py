@@ -10,89 +10,47 @@ import tempfile
 
 from . import __version__
 from .adapters import export_vir_to_kine_ir
-from .audit import build_contact_sheet
-from .audio import mix_audio_tracks
 from .continuity import analyze_continuity
-from .encode import encode_sequence, inspect_media
+from .encode import encode_sequence, inspect_media, verify_av_sync
+from .fonts import check_script_support
 from .formatter import format_source
 from .lsp import run_stdio_lsp
 from .package import create_lockfile, pack_vpack
 from .patch import apply_patch_text
 from .presets import get_template, list_templates
 from .registry import export_registry_schema
-from .render_cpu import CpuReferenceRenderer
 from .semantics import compile_file
-from .studio_server import run_studio_server
 
 
-VERTICAL_PROMO_TEMPLATE = """@version 0.1;
+def _missing_render_deps(exc: ImportError) -> int:
+    print(
+        f"Error: missing optional render dependency ({exc.name or exc}). "
+        "Install with: pip install 'vsl-lang[render]' (or 'vsl-lang[all]').",
+        file=sys.stderr,
+    )
+    return 2
 
-video promo {
-  size: 1080px 1920px;
-  fps: 30;
-  duration: 10s;
-  seed: 2027;
-  background: #11151A;
-  working-color: linear-srgb;
 
-  scene opening {
-    start: 0s;
-    duration: 5s;
+def _build_doctor_report() -> dict:
+    import importlib.util
+    import shutil
 
-    rect accent {
-      at: 80px 1340px;
-      size: 220px 12px;
-      fill: #FFC860;
-      radius: 6px;
+    deps = {
+        "Pillow": importlib.util.find_spec("PIL") is not None,
+        "numpy": importlib.util.find_spec("numpy") is not None,
+        "pycairo": importlib.util.find_spec("cairo") is not None,
+        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "ffprobe": shutil.which("ffprobe") is not None,
     }
-
-    text headline {
-      content: "OMEGA OFFSET PRINTERS";
-      at: 80px 1400px;
-      size: 920px 220px;
-      font-family: "Inter";
-      font-size: 64px;
-      font-weight: bold;
-      fill: white;
-      opacity: 1;
+    return {
+        "vslVersion": __version__,
+        "coreReady": True,
+        "renderReady": deps["Pillow"] and deps["numpy"],
+        "svgPathReady": deps["pycairo"],
+        "videoEncodeReady": deps["ffmpeg"] and deps["ffprobe"],
+        "dependencies": deps,
+        "typography": check_script_support(),
     }
-
-    track headline.opacity {
-      key 0s: 0;
-      key 1s: 1 ease(out-cubic);
-    }
-  }
-
-  scene closing {
-    start: 5s;
-    duration: 5s;
-
-    text endcard {
-      content: "Print with confidence.";
-      at: 80px 780px;
-      size: 920px 280px;
-      font-family: "Inter";
-      font-size: 78px;
-      align: center;
-      fill: white;
-    }
-
-    track endcard.opacity {
-      key 0s: 0;
-      key 0.5s: 1;
-      key 4.5s: 1;
-      key 5s: 0;
-    }
-  }
-
-  output master {
-    format: mp4;
-    codec: h264;
-    color: rec709;
-    audio-rate: 48000Hz;
-  }
-}
-"""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -146,9 +104,10 @@ def main(argv: list[str] | None = None) -> int:
     # vsl render
     p_rend = sub.add_parser("render", help="Render full frame sequence or encoded video")
     p_rend.add_argument("file", type=Path)
-    p_rend.add_argument("--format", dest="fmt", default="mp4", choices=["frames", "mp4", "webm"])
+    p_rend.add_argument("--format", dest="fmt", default=None, choices=["frames", "mp4", "webm"])
     p_rend.add_argument("--out", type=Path, required=True)
     p_rend.add_argument("--no-resume", action="store_true")
+    p_rend.add_argument("--target-lufs", type=float, default=None, help="Normalize mixed audio loudness to target LUFS (e.g. -16.0)")
 
     # vsl patch
     p_patch = sub.add_parser("patch", help="Apply a transactional .vpatch.json edit")
@@ -159,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     # vsl inspect
     p_insp = sub.add_parser("inspect", help="Inspect rendered media with independent ffprobe QC")
     p_insp.add_argument("media", type=Path)
+    p_insp.add_argument("--expected-duration", type=float, default=None, help="Expected duration in seconds for A/V sync check")
     p_insp.add_argument("--json", dest="as_json", action="store_true")
 
     # vsl pack
@@ -174,6 +134,10 @@ def main(argv: list[str] | None = None) -> int:
     p_cont = sub.add_parser("continuity", help="Audit persistent character continuity across scenes")
     p_cont.add_argument("file", type=Path)
     p_cont.add_argument("--json", dest="as_json", action="store_true")
+
+    # vsl doctor
+    p_doc = sub.add_parser("doctor", help="Check installed rendering, audio, and multilingual typography capabilities")
+    p_doc.add_argument("--json", dest="as_json", action="store_true")
 
     # vsl lsp
     sub.add_parser("lsp", help="Run JSON-RPC 2.0 Language Server over stdio")
@@ -192,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "audit":
+        try:
+            from .audit import build_contact_sheet
+        except ImportError as exc:
+            return _missing_render_deps(exc)
         vir, diags = compile_file(args.file, strict=True)
         if diags.has_errors:
             for d in diags.items:
@@ -251,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "preview":
+        try:
+            from .render_cpu import CpuReferenceRenderer
+        except ImportError as exc:
+            return _missing_render_deps(exc)
         vir, diags = compile_file(args.file, strict=True)
         if diags.has_errors:
             for d in diags.items:
@@ -264,13 +236,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "render":
+        try:
+            from .audio import mix_audio_tracks
+            from .render_cpu import CpuReferenceRenderer
+        except ImportError as exc:
+            return _missing_render_deps(exc)
         vir, diags = compile_file(args.file, strict=True)
         if diags.has_errors:
             for d in diags.items:
                 print(d.format_human(), file=sys.stderr)
             return 1
+        out_props = (vir.get("outputs") or [{}])[0].get("properties", {})
+        fmt = args.fmt or str(out_props.get("format", "mp4"))
+        if fmt not in ("frames", "mp4", "webm"):
+            fmt = "mp4"
+        codec = str(out_props.get("codec", "vp9" if fmt == "webm" else "h264"))
+        color_profile = str(out_props.get("color", "rec709"))
+        target_lufs = args.target_lufs if args.target_lufs is not None else out_props.get("target-lufs")
+
         renderer = CpuReferenceRenderer(vir, base_dir=args.file.parent, diags=diags)
-        if args.fmt == "frames":
+        if fmt == "frames":
             job = renderer.render_sequence(args.out, resume=not args.no_resume)
             for d in diags.items:
                 print(d.format_human(), file=sys.stderr)
@@ -282,16 +267,22 @@ def main(argv: list[str] | None = None) -> int:
             frames_dir = tmp_dir / "frames"
             renderer.render_sequence(frames_dir, resume=False)
             wav_path = tmp_dir / "mix.wav"
-            audio_info = mix_audio_tracks(vir, args.file.parent, wav_path, diags=diags)
+            audio_info = mix_audio_tracks(vir, args.file.parent, wav_path, diags=diags, target_lufs=target_lufs)
             fps = vir["project"]["fps"]
+            expected_dur = vir["project"]["frameCount"] * fps["den"] / fps["num"]
             res = encode_sequence(
                 frames_dir,
                 args.out,
                 fps_num=fps["num"],
                 fps_den=fps["den"],
-                fmt=args.fmt,
+                fmt=fmt,
+                codec=codec,
+                color_profile=color_profile,
                 audio_wav=wav_path if audio_info else None,
+                expected_duration_s=expected_dur,
             )
+            if audio_info:
+                res["audioMix"] = audio_info
             for d in diags.items:
                 print(d.format_human(), file=sys.stderr)
             print(json.dumps(res, indent=2))
@@ -309,8 +300,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "inspect":
         report = inspect_media(args.media)
+        report["avSync"] = verify_av_sync(report, expected_duration_s=args.expected_duration)
         print(json.dumps(report, indent=2))
-        return 0
+        return 0 if report["avSync"]["ok"] else 1
 
     if args.cmd == "pack":
         res = pack_vpack(args.file, args.out)
@@ -338,11 +330,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
         return 0 if report["ok"] else 1
 
+    if args.cmd == "doctor":
+        rep = _build_doctor_report()
+        print(json.dumps(rep, indent=2))
+        return 0
+
     if args.cmd == "lsp":
         run_stdio_lsp()
         return 0
 
     if args.cmd == "studio":
+        try:
+            from .studio_server import run_studio_server
+        except ImportError as exc:
+            return _missing_render_deps(exc)
         run_studio_server(host=args.host, port=args.port)
         return 0
 

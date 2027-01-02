@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 import subprocess
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
-from PIL import ImageFont, features
+try:
+    from PIL import ImageFont, features
+except ImportError:  # pragma: no cover - zero-dependency core install
+    ImageFont = None  # type: ignore[assignment]
+    features = None  # type: ignore[assignment]
 
 
 _FONT_CACHE: Dict[Tuple[str, str], Optional[Path]] = {}
@@ -24,6 +28,8 @@ FONT_DIRS = [
 
 def has_raqm() -> bool:
     """Return True if Pillow was built with libRaqm (HarfBuzz/FriBidi) for Indic/Meitei Mayek/RTL shaping."""
+    if features is None:
+        return False
     try:
         return bool(features.check("raqm"))
     except Exception:

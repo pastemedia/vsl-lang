@@ -9,6 +9,15 @@ import subprocess
 from typing import Any, Dict, Optional
 
 
+def _color_ffmpeg_flags(color_profile: str) -> list[str]:
+    prof = str(color_profile).lower()
+    if prof == "srgb":
+        return ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "iec61966-2-1"]
+    if prof == "display-p3":
+        return ["-colorspace", "bt709", "-color_primaries", "smpte432", "-color_trc", "iec61966-2-1"]
+    return ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+
+
 def encode_sequence(
     frames_dir: Path,
     out_path: Path,
@@ -17,9 +26,11 @@ def encode_sequence(
     fps_den: int = 1,
     fmt: str = "mp4",
     codec: str = "h264",
+    color_profile: str = "rec709",
     audio_wav: Optional[Path] = None,
+    expected_duration_s: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Encode PNG frame sequence (and optional WAV audio) using FFmpeg."""
+    """Encode PNG frame sequence (and optional WAV audio) using FFmpeg with post-encode A/V sync QC."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg binary not found in PATH.")
@@ -37,15 +48,14 @@ def encode_sequence(
     if audio_wav is not None and audio_wav.exists():
         cmd += ["-i", str(audio_wav)]
 
+    color_flags = _color_ffmpeg_flags(color_profile)
     if fmt == "webm" or codec == "vp9":
         cmd += [
             "-c:v", "libvpx-vp9",
             "-pix_fmt", "yuv420p",
             "-b:v", "0",
             "-crf", "28",
-            "-colorspace", "bt709",
-            "-color_primaries", "bt709",
-            "-color_trc", "bt709",
+            *color_flags,
         ]
         if audio_wav is not None and audio_wav.exists():
             cmd += ["-c:a", "libopus", "-b:a", "128k"]
@@ -55,9 +65,7 @@ def encode_sequence(
             "-pix_fmt", "yuv420p",
             "-crf", "18",
             "-preset", "medium",
-            "-colorspace", "bt709",
-            "-color_primaries", "bt709",
-            "-color_trc", "bt709",
+            *color_flags,
             "-movflags", "+faststart",
         ]
         if audio_wav is not None and audio_wav.exists():
@@ -69,7 +77,8 @@ def encode_sequence(
         raise RuntimeError(f"FFmpeg encoding failed (exit {res.returncode}):\n{res.stderr}")
 
     qc = inspect_media(out_path)
-    return {"output": str(out_path), "qc": qc}
+    av_sync = verify_av_sync(qc, expected_duration_s=expected_duration_s)
+    return {"output": str(out_path), "qc": qc, "avSync": av_sync}
 
 
 def inspect_media(media_path: Path) -> Dict[str, Any]:

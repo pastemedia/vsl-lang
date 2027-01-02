@@ -11,7 +11,6 @@ from typing import Any, Dict
 
 from .formatter import format_source
 from .patch import apply_patch_text, sha256_text
-from .render_cpu import CpuReferenceRenderer
 from .semantics import compile_source
 
 
@@ -175,10 +174,18 @@ function selectNode(path, el) {
   el.classList.add("active");
 }
 
+async function postJson(url, payload) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return r.json();
+}
+
 async function doFormat() {
   pushUndo(src.value);
-  const r = await fetch('/api/format', {method:'POST', body: JSON.stringify({source: src.value})});
-  const j = await r.json();
+  const j = await postJson('/api/format', {source: src.value});
   if (j.formatted) src.value = j.formatted;
   diag.textContent = JSON.stringify(j, null, 2);
 }
@@ -193,8 +200,7 @@ async function doPatch() {
     expectedRevision: lastHash,
     operations: [{op: "set", target: selectedPath, property: patchProp.value.trim(), value: patchVal.value}]
   };
-  const r = await fetch('/api/patch', {method:'POST', body: JSON.stringify({source: src.value, patch})});
-  const j = await r.json();
+  const j = await postJson('/api/patch', {source: src.value, patch});
   if (j.ok && j.source) {
     pushUndo(prev);
     src.value = j.source;
@@ -206,13 +212,11 @@ async function doPatch() {
 }
 
 async function doPreview() {
-  const cr = await fetch('/api/compile', {method:'POST', body: JSON.stringify({source: src.value})});
-  const cj = await cr.json();
+  const cj = await postJson('/api/compile', {source: src.value});
   if (cj.sourceHash) lastHash = cj.sourceHash;
   if (cj.ok && cj.vir) renderTree(cj.vir);
 
-  const r = await fetch('/api/preview', {method:'POST', body: JSON.stringify({source: src.value, frame: Number(frame.value)})});
-  const j = await r.json();
+  const j = await postJson('/api/preview', {source: src.value, frame: Number(frame.value)});
   if (j.pngBase64) img.src = 'data:image/png;base64,' + j.pngBase64;
   if (j.frameCount) frame.max = Math.max(0, j.frameCount - 1);
   diag.textContent = JSON.stringify({ok: j.ok, sourceHash: lastHash, frameHash: j.frameHash, capabilities: cj.capabilities, diagnostics: j.diagnostics}, null, 2);
@@ -224,6 +228,38 @@ doPreview();
 """
 
 
+def validate_studio_request_headers(
+    headers: Dict[str, str],
+    *,
+    method: str = "POST",
+    bound_host: str = "127.0.0.1",
+    bound_port: int = 8765,
+) -> tuple[bool, int, str]:
+    """Validate Host, Content-Type, and Origin headers against DNS rebinding and cross-site CSRF."""
+    allowed_hosts = {"127.0.0.1", "localhost", "[::1]", bound_host.lower()}
+    allowed_host_ports = set()
+    for h in allowed_hosts:
+        allowed_host_ports.add(h)
+        allowed_host_ports.add(f"{h}:{bound_port}")
+
+    lower = {k.lower(): v.strip() for k, v in headers.items()}
+    host_hdr = lower.get("host", "").lower()
+    if not host_hdr or host_hdr not in allowed_host_ports:
+        return (False, 403, "Forbidden Host header (DNS rebinding guard)")
+
+    if method.upper() == "POST":
+        ctype = lower.get("content-type", "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            return (False, 415, "Content-Type must be application/json")
+        origin = lower.get("origin", "").lower()
+        if origin:
+            allowed_origins = {f"http://{hp}" for hp in allowed_host_ports} | {f"https://{hp}" for hp in allowed_host_ports}
+            if origin not in allowed_origins:
+                return (False, 403, "Cross-origin POST rejected (CSRF guard)")
+
+    return (True, 200, "")
+
+
 def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path | None = None) -> None:
     root_dir = base_dir or Path.cwd()
 
@@ -232,15 +268,21 @@ def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path 
             raw = json.dumps(data).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
 
         def do_GET(self) -> None:
+            ok, code, err = validate_studio_request_headers(dict(self.headers), method="GET", bound_host=host, bound_port=port)
+            if not ok:
+                self._json(code, {"ok": False, "error": err})
+                return
             if self.path in ("/", "/index.html"):
                 raw = STUDIO_HTML.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -248,6 +290,10 @@ def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path 
             self._json(404, {"error": "Not found"})
 
         def do_POST(self) -> None:
+            ok, code, err = validate_studio_request_headers(dict(self.headers), method="POST", bound_host=host, bound_port=port)
+            if not ok:
+                self._json(code, {"ok": False, "error": err})
+                return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -309,6 +355,8 @@ def run_studio_server(host: str = "127.0.0.1", port: int = 8765, base_dir: Path 
                 frame = int(body.get("frame", 0))
                 frame_count = int(vir["project"]["frameCount"])
                 frame = max(0, min(frame_count - 1, frame))
+                from .render_cpu import CpuReferenceRenderer
+
                 renderer = CpuReferenceRenderer(vir, base_dir=root_dir, diags=diags)
                 img = renderer.render_frame(frame)
                 buf = io.BytesIO()

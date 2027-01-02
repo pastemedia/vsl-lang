@@ -103,12 +103,12 @@ video conf { size: 200px 200px; fps: 30; duration: 2s;
         _, diags = compile_source(src)
         self.assertTrue(any(d.code == "VSL-ANIM-001" for d in diags.items))
 
-    # 6. Typography: Latin, Bengali, Devanagari shaping + missing font diagnostic
+    # 6. Typography: Meitei Mayek, Latin, Bengali, Devanagari shaping + missing font diagnostic
     def test_06_typography_multilingual_and_missing_font(self) -> None:
         src = """@version 0.1;
 video typo { size: 640px 240px; fps: 30; duration: 1s; background: #111111;
   scene s { start: 0s; duration: 1s;
-    text t1 { content: "नमस्ते • বাংলা • Hello"; at: 20px 40px; size: 600px 100px; font-family: "NonExistentFontXYZ"; font-size: 36px; fill: white; }
+    text t1 { content: "ꯃৈতৈ ময়েক • नमस्ते • বাংলা • Hello"; at: 20px 40px; size: 600px 100px; font-family: "NonExistentFontXYZ"; font-size: 36px; fill: white; }
   }
 }"""
         vir, diags = compile_source(src)

@@ -6,9 +6,7 @@ from dataclasses import dataclass
 from typing import List, Tuple
 
 from .diagnostics import DiagnosticBag, Span
-
-
-MAX_SOURCE_BYTES = 8 * 1024 * 1024  # 8 MiB safety bound
+from .security import MAX_SOURCE_BYTES
 
 KNOWN_UNITS = ("px", "ms", "cm", "mm", "deg", "rad", "Hz", "s", "m", "f", "%")
 

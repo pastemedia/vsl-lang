@@ -47,7 +47,8 @@
         "format",
         "codec",
         "color",
-        "audio-rate"
+        "audio-rate",
+        "target-lufs"
       ]
     },
     "scene": {
@@ -95,7 +96,10 @@
         "path",
         "image",
         "text",
-        "graphic"
+        "graphic",
+        "clip",
+        "mask",
+        "adjustment"
       ],
       "properties": [
         "at",
@@ -119,7 +123,10 @@
         "path",
         "image",
         "text",
-        "graphic"
+        "graphic",
+        "clip",
+        "mask",
+        "adjustment"
       ],
       "properties": [
         "at",
@@ -262,6 +269,8 @@
         "trim-start",
         "rate",
         "opacity",
+        "rotation",
+        "scale",
         "z-index",
         "blend",
         "class"
@@ -332,13 +341,18 @@
         "image",
         "text",
         "graphic",
-        "group"
+        "group",
+        "clip",
+        "mask",
+        "adjustment"
       ],
       "properties": [
         "at",
         "size",
         "depth",
         "opacity",
+        "rotation",
+        "scale",
         "z-index",
         "class"
       ]
@@ -370,6 +384,8 @@
         "rotation",
         "scale",
         "clip",
+        "material",
+        "color",
         "opacity"
       ]
     },
@@ -774,6 +790,16 @@
       "default": 48000,
       "description": "Audio sample rate in Hz."
     },
+    "target-lufs": {
+      "type": "scalar",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.2",
+      "backend": "cpu-2d",
+      "min": -60.0,
+      "max": 0.0,
+      "description": "Integrated loudness normalization target in LUFS (ITU-R BS.1770-4)."
+    },
     "target": {
       "type": "ref",
       "inheritable": false,
@@ -983,6 +1009,14 @@
       "backend": "adapter-3d",
       "default": "",
       "description": "Animation clip name inside 3D model."
+    },
+    "material": {
+      "type": "ref",
+      "inheritable": false,
+      "animatable": false,
+      "profile": "0.3",
+      "backend": "adapter-3d",
+      "description": "Referenced 3D material node."
     },
     "focal-length": {
       "type": "lens_length",

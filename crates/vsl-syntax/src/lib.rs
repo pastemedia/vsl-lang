@@ -1,7 +1,8 @@
 //! UTF-8 lexer (with comment skipping) and bounded recursive-descent AST parser for VSL Rust core.
 
+pub const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_AST_DEPTH: usize = 64;
-pub const MAX_NODES: usize = 10_000;
+pub const MAX_NODES: usize = 50_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
@@ -107,29 +108,40 @@ pub fn tokenize(src: &str) -> Vec<Token> {
             }
             b'#' => {
                 i += 1;
-                while i < bytes.len() && bytes[i].is_ascii_hexdigit() { i += 1; }
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-') { i += 1; }
                 out.push(Token { kind: TokenKind::Color, text: src[start..i].into(), start, end: i });
             }
             b'"' => {
                 i += 1;
                 while i < bytes.len() && bytes[i] != b'"' {
-                    if bytes[i] == b'\\' && i + 1 < bytes.len() { i += 2; } else { i += 1; }
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 1;
+                        let ch_len = src[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                        i += ch_len;
+                    } else {
+                        let ch_len = src[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                        i += ch_len;
+                    }
                 }
                 if i < bytes.len() { i += 1; }
                 out.push(Token { kind: TokenKind::StringLit, text: src[start..i].into(), start, end: i });
             }
             b'-' if i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() => {
                 i += 1;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') { i += 1; }
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'%') { i += 1; }
                 out.push(Token { kind: TokenKind::Number, text: src[start..i].into(), start, end: i });
             }
             b'0'..=b'9' => {
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') { i += 1; }
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'%') { i += 1; }
                 out.push(Token { kind: TokenKind::Number, text: src[start..i].into(), start, end: i });
             }
             _ => {
                 while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-') { i += 1; }
-                if i == start { i += 1; }
+                if i == start {
+                    // Advance by full UTF-8 scalar width so multibyte characters never slice mid-codepoint
+                    let ch_len = src[start..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                    i = start + ch_len;
+                }
                 out.push(Token { kind: TokenKind::Ident, text: src[start..i].into(), start, end: i });
             }
         }
@@ -172,6 +184,24 @@ impl Parser {
         }
     }
 
+    fn skip_rule_block(&mut self) {
+        self.advance(); // 'rule'
+        while !matches!(self.peek(0).kind, TokenKind::LBrace | TokenKind::Eof) {
+            self.advance();
+        }
+        if self.peek(0).kind == TokenKind::LBrace {
+            self.advance();
+            let mut brace = 1usize;
+            while brace > 0 && self.peek(0).kind != TokenKind::Eof {
+                match self.advance().kind {
+                    TokenKind::LBrace => brace += 1,
+                    TokenKind::RBrace => brace -= 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+
     fn parse_module(&mut self) -> Result<Module, String> {
         let mut version = None;
         let mut nodes = Vec::new();
@@ -186,19 +216,7 @@ impl Parser {
                 self.advance();
                 self.skip_to_semi();
             } else if t.kind == TokenKind::Ident && t.text == "rule" {
-                self.advance();
-                while !matches!(self.peek(0).kind, TokenKind::LBrace | TokenKind::Eof) { self.advance(); }
-                if self.peek(0).kind == TokenKind::LBrace {
-                    self.advance();
-                    let mut brace = 1usize;
-                    while brace > 0 && self.peek(0).kind != TokenKind::Eof {
-                        match self.advance().kind {
-                            TokenKind::LBrace => brace += 1,
-                            TokenKind::RBrace => brace -= 1,
-                            _ => {}
-                        }
-                    }
-                }
+                self.skip_rule_block();
             } else if t.kind == TokenKind::Ident {
                 nodes.push(self.parse_block()?);
             } else {
@@ -233,6 +251,8 @@ impl Parser {
             let t1 = self.peek(1).clone();
             if t0.kind == TokenKind::Ident && t0.text == "track" {
                 tracks.push(self.parse_track()?);
+            } else if t0.kind == TokenKind::Ident && t0.text == "rule" {
+                self.skip_rule_block();
             } else if t0.kind == TokenKind::Ident && t1.kind == TokenKind::Colon {
                 declarations.push(self.parse_decl());
             } else if t0.kind == TokenKind::Ident && t1.kind == TokenKind::Ident {
@@ -273,8 +293,10 @@ impl Parser {
                     }
                 }
                 TokenKind::Comma => {
-                    if let Some(last) = values.last_mut() {
-                        *last = format!("{},", last);
+                    if paren_depth > 0 {
+                        if let Some(last) = values.last_mut() {
+                            *last = format!("{}, ", last);
+                        }
                     }
                 }
                 _ => {
@@ -322,10 +344,28 @@ impl Parser {
                     self.advance(); // 'ease'
                     self.advance(); // '('
                     let mut e_name = String::new();
-                    while !matches!(self.peek(0).kind, TokenKind::RParen | TokenKind::Eof) {
-                        e_name.push_str(&self.advance().text);
+                    let mut depth = 1usize;
+                    while depth > 0 && self.peek(0).kind != TokenKind::Eof {
+                        let tok = self.advance();
+                        match tok.kind {
+                            TokenKind::LParen => {
+                                depth += 1;
+                                e_name.push('(');
+                            }
+                            TokenKind::RParen => {
+                                depth -= 1;
+                                if depth > 0 {
+                                    e_name.push(')');
+                                }
+                            }
+                            TokenKind::Comma => {
+                                e_name.push_str(", ");
+                            }
+                            _ => {
+                                e_name.push_str(&tok.text);
+                            }
+                        }
                     }
-                    if self.peek(0).kind == TokenKind::RParen { self.advance(); }
                     easing = Some(e_name);
                     break;
                 }
@@ -341,6 +381,9 @@ impl Parser {
 }
 
 pub fn parse_source(src: &str) -> Result<Module, String> {
+    if src.len() > MAX_SOURCE_BYTES {
+        return Err(format!("Source size ({}) exceeds maximum limit ({} bytes)", src.len(), MAX_SOURCE_BYTES));
+    }
     let toks = tokenize(src);
     let mut parser = Parser::new(toks);
     parser.parse_module()
@@ -351,23 +394,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lex_version_directive() {
-        let toks = tokenize("@version 0.1; // trailing comment");
+    fn lex_version_directive_and_utf8_safety() {
+        let toks = tokenize("@version 0.1; // trailing comment • नमस्ते ꯃৈতৈ");
         assert_eq!(toks[0].kind, TokenKind::AtIdent);
         assert_eq!(toks[0].text, "@version");
         assert_eq!(toks[1].text, "0.1");
         assert_eq!(toks[2].kind, TokenKind::Semi);
         assert_eq!(toks[3].kind, TokenKind::Eof);
+
+        // Unquoted multibyte UTF-8 must never panic on char boundaries
+        let utf8_toks = tokenize("नमस्ते বাংলা ꯃৈতৈ");
+        assert!(utf8_toks.len() >= 3);
     }
 
     #[test]
-    fn parse_nested_scene_and_track() {
+    fn parse_nested_scene_rule_and_cubic_bezier_track() {
         let src = r#"
             @version 0.3;
             video promo {
                 size: 1080px 1920px;
                 fps: ratio(30000, 1001);
                 duration: 10s;
+                rule .caption {
+                    font-size: 48px;
+                }
                 scene opening {
                     start: 0s;
                     duration: 5s;
@@ -376,7 +426,7 @@ mod tests {
                     }
                     track headline.opacity {
                         key 0s: 0;
-                        key 1s: 1 ease(out-cubic);
+                        key 1s: 1 ease(cubic-bezier(0.16, 1.0, 0.3, 1.0));
                     }
                 }
             }
@@ -390,7 +440,7 @@ mod tests {
         let scene = &video.children[0];
         assert_eq!(scene.tracks.len(), 1);
         assert_eq!(scene.tracks[0].target, "headline.opacity");
-        assert_eq!(scene.tracks[0].keys[1].easing.as_deref(), Some("out-cubic"));
+        assert_eq!(scene.tracks[0].keys[1].easing.as_deref(), Some("cubic-bezier(0.16, 1.0, 0.3, 1.0)"));
     }
 
     #[test]

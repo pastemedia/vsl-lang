@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 import hashlib
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,10 +27,13 @@ from .parser import (
     parse_source,
 )
 from .registry import KNOWN_EASINGS, NODES, PROPERTIES
-from .types import Color, FrameRate, RationalTime, parse_fraction_decimal
+from .security import normalize_rel_path, resolve_under_root
+from .types import Color, FrameRate, RasterLength, RationalTime, parse_fraction_decimal
 
 
 VIR_SCHEMA_VERSION = "0.1"
+
+_CSS_EASING_ALIASES = ("ease", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end")
 
 
 def _hash_file(path: Path) -> Optional[str]:
@@ -42,15 +46,24 @@ def _hash_file(path: Path) -> Optional[str]:
     return "sha256:" + h.hexdigest()
 
 
-def _is_safe_relative_asset(asset_rel: str) -> bool:
-    p = Path(asset_rel)
-    if p.is_absolute():
-        return False
-    if ".." in p.parts:
-        return False
-    if asset_rel.startswith(("http://", "https://", "file://", "\\\\")):
-        return False
-    return True
+def _is_valid_easing(easing: str) -> bool:
+    if easing in KNOWN_EASINGS or easing in _CSS_EASING_ALIASES:
+        return True
+    low = easing.strip().lower()
+    if low.startswith("cubic-bezier(") and low.endswith(")"):
+        parts = [p.strip() for p in low[len("cubic-bezier(") : -1].split(",")]
+        if len(parts) != 4:
+            return False
+        try:
+            x1, y1, x2, y2 = (float(p) for p in parts)
+        except ValueError:
+            return False
+        return (
+            all(math.isfinite(v) for v in (x1, y1, x2, y2))
+            and 0.0 <= x1 <= 1.0
+            and 0.0 <= x2 <= 1.0
+        )
+    return False
 
 
 def _resolve_import_token(path_expr: PathExpr, imports: Dict[str, Dict[str, Any]]) -> Any:
@@ -82,13 +95,49 @@ class Compiler:
     ) -> None:
         self.module = module
         self.diags = diags
-        self.base_dir = base_dir or Path.cwd()
+        self.base_dir = (base_dir or Path.cwd()).resolve()
         self.strict = strict
         self.source_text = source_text
         self.imports: Dict[str, Dict[str, Any]] = {}
         self.assets: Dict[str, Dict[str, Any]] = {}
         self.fps = FrameRate(30, 1)
+        self.video_size: Tuple[float, float] = (1920.0, 1080.0)
         self.profile_version = "0.1"
+
+    def _lock_asset_path(
+        self,
+        raw_rel: str,
+        span: Optional[Span],
+        err_code: str,
+        *,
+        warn_missing: bool = True,
+    ) -> Optional[Tuple[str, Path, Optional[str]]]:
+        try:
+            norm_rel = normalize_rel_path(raw_rel)
+            full = resolve_under_root(self.base_dir, norm_rel)
+        except ValueError as exc:
+            self.diags.error(
+                err_code,
+                f"Unsafe path rejected: {raw_rel!r} ({exc}).",
+                span,
+            )
+            return None
+        exists = full.exists() and full.is_file()
+        digest = _hash_file(full) if exists else None
+        self.assets[norm_rel] = {
+            "path": norm_rel,
+            "exists": exists,
+            "sha256": digest,
+            "bytes": full.stat().st_size if exists else 0,
+        }
+        if warn_missing and not exists:
+            self.diags.warning(
+                "VSL-ASSET-001",
+                f"Referenced asset not found on disk: {norm_rel!r}.",
+                span,
+                suggested_repair=f"Place the file at {norm_rel} or update asset(\"...\").",
+            )
+        return norm_rel, full, digest
 
     def compile(self) -> Dict[str, Any]:
         # 1. Check @version
@@ -108,16 +157,12 @@ class Compiler:
                     self.module.version.span,
                 )
 
-        # 2. Resolve @import (GSL / GIR modules)
+        # 2. Resolve @import (GSL / GIR modules) with strict root containment + asset locking
         for imp in self.module.imports:
-            if not _is_safe_relative_asset(imp.path):
-                self.diags.error(
-                    "VSL-SEC-003",
-                    f"Unsafe @import path rejected: {imp.path!r} (no absolute paths, '..' traversal, or remote URLs).",
-                    imp.span,
-                )
+            locked = self._lock_asset_path(imp.path, imp.span, "VSL-SEC-003", warn_missing=False)
+            if locked is None:
                 continue
-            imp_path = (self.base_dir / imp.path).resolve()
+            _, imp_path, _ = locked
             self.imports[imp.alias] = load_gsl_tokens(imp_path, self.diags, imp.span)
 
         # 3. Locate video root node
@@ -137,7 +182,7 @@ class Compiler:
         if "fps" in raw_decls:
             self.fps = self._eval_fps(raw_decls["fps"])
 
-        video_props = self._eval_declarations(video, video.declarations, inherited={})
+        video_props = self._eval_declarations(video, video.declarations, inherited={}, ref_box=self.video_size, allow_percent_size=False)
 
         # Canvas size
         size_val = video_props.get("size", [1920.0, 1080.0])
@@ -145,6 +190,8 @@ class Compiler:
         height = int(round(size_val[1]))
         if width <= 0 or height <= 0:
             self.diags.error("VSL-SEM-005", f"Video dimensions must be positive, got {width}x{height}.", video.span)
+        else:
+            self.video_size = (float(width), float(height))
 
         # Duration & exact rational frame count
         dur_dict = video_props.get("duration")
@@ -181,13 +228,13 @@ class Compiler:
                 seen_scene_names.add(child.name)
                 scenes.append(self._compile_scene(video.name, child, all_rules, conflict_policy))
             elif child.kind == "output":
-                out_props = self._eval_declarations(child, child.declarations, inherited={})
+                out_props = self._eval_declarations(child, child.declarations, inherited={}, ref_box=self.video_size)
                 outputs.append({"id": f"{video.name}/{child.name}", "name": child.name, "properties": out_props})
             elif child.kind == "audio":
-                aud_props = self._eval_declarations(child, child.declarations, inherited={})
+                aud_props = self._eval_declarations(child, child.declarations, inherited={}, ref_box=self.video_size)
                 audio_tracks.append({"id": f"{video.name}/{child.name}", "name": child.name, "properties": aud_props})
             elif child.kind == "transition":
-                tr_props = self._eval_declarations(child, child.declarations, inherited={})
+                tr_props = self._eval_declarations(child, child.declarations, inherited={}, ref_box=self.video_size)
                 transitions.append({"id": f"{video.name}/{child.name}", "name": child.name, "properties": tr_props})
             else:
                 self.diags.error("VSL-SEM-009", f"Node '{child.kind}' is not allowed directly inside 'video'.", child.span)
@@ -244,7 +291,7 @@ class Compiler:
     ) -> Dict[str, Any]:
         scene_id = f"{video_name}/{scene.name}"
         scene_rules = inherited_rules + list(scene.rules)
-        props = self._eval_declarations(scene, scene.declarations, inherited={}, rules=scene_rules)
+        props = self._eval_declarations(scene, scene.declarations, inherited={}, rules=scene_rules, ref_box=self.video_size)
 
         start_d = props.get("start", {"num": 0, "den": 1, "seconds": 0.0})
         dur_d = props.get("duration")
@@ -261,7 +308,9 @@ class Compiler:
         end_frac = start_frac + dur_frac
 
         nodes: List[Dict[str, Any]] = []
-        node_index: Dict[str, Dict[str, Any]] = {}
+        path_index: Dict[str, Tuple[Dict[str, Any], Tuple[float, float]]] = {}
+        leaf_index: Dict[str, List[Tuple[str, Dict[str, Any], Tuple[float, float]]]] = {}
+        motion_children: List[BlockNode] = []
         extra_tracks: List[Dict[str, Any]] = []
 
         # Inheritable defaults from scene
@@ -269,23 +318,33 @@ class Compiler:
 
         for child in scene.children:
             if child.kind == "motion":
-                mprops = self._eval_declarations(child, child.declarations, inherited={})
-                src_ref = mprops.get("src")
-                target_ref = mprops.get("target")
-                if src_ref and target_ref:
-                    kine_path = (self.base_dir / src_ref["path"]).resolve()
-                    extra_tracks.extend(load_kine_tracks(kine_path, target_ref["path"], self.diags, child.span))
+                motion_children.append(child)
                 continue
-            compiled = self._compile_node(scene_id, child, scene_rules, inherited_props)
+            compiled = self._compile_node(scene_id, child, scene_rules, inherited_props, ref_box=self.video_size, rel_prefix="", path_index=path_index, leaf_index=leaf_index)
             nodes.append(compiled)
-            self._index_node_tree(compiled, node_index)
+
+        for mchild in motion_children:
+            mprops = self._eval_declarations(mchild, mchild.declarations, inherited={}, ref_box=self.video_size)
+            src_ref = mprops.get("src")
+            target_ref = mprops.get("target")
+            if src_ref and target_ref:
+                try:
+                    kine_path = resolve_under_root(self.base_dir, src_ref["path"])
+                except ValueError as exc:
+                    self.diags.error("VSL-SEC-004", f"Unsafe motion asset path rejected: {exc}", mchild.span)
+                    continue
+                raw_target = str(target_ref["path"]).replace(".", "/")
+                resolved_target = raw_target if raw_target in path_index else str(target_ref["path"])
+                extra_tracks.extend(
+                    load_kine_tracks(kine_path, resolved_target, self.diags, mchild.span, fps=self.fps.fraction)
+                )
 
         # Compile tracks & detect animation conflicts
         tracks: List[Dict[str, Any]] = []
         writers: Dict[str, List[str]] = {}
 
         for tr in scene.tracks:
-            compiled_tr = self._compile_track(scene_id, tr, node_index)
+            compiled_tr = self._compile_track(scene_id, tr, path_index, leaf_index)
             if compiled_tr is not None:
                 key_id = compiled_tr["target"]
                 writers.setdefault(key_id, []).append("vsl-track")
@@ -303,7 +362,7 @@ class Compiler:
                     f"Animation conflict on channel '{target_chan}': {len(sources)} writers ({', '.join(sources)}) with policy 'reject'.",
                     scene.span,
                     related_target=f"{scene_id}/{target_chan}",
-                    suggested_repair="Remove duplicate track or set `policy: last-wins;` on the video block.",
+                    suggested_repair="Remove duplicate track or set `policy: last-wins;` or `policy: additive;` on the video block.",
                 )
 
         return {
@@ -317,33 +376,48 @@ class Compiler:
             "tracks": tracks,
         }
 
-    def _index_node_tree(self, node: Dict[str, Any], index: Dict[str, Dict[str, Any]]) -> None:
-        index[node["name"]] = node
-        for c in node.get("children", []):
-            self._index_node_tree(c, index)
-
     def _compile_node(
         self,
         parent_id: str,
         node: BlockNode,
         rules: List[RuleNode],
         inherited: Dict[str, Any],
+        *,
+        ref_box: Tuple[float, float],
+        rel_prefix: str,
+        path_index: Dict[str, Tuple[Dict[str, Any], Tuple[float, float]]],
+        leaf_index: Dict[str, List[Tuple[str, Dict[str, Any], Tuple[float, float]]]],
     ) -> Dict[str, Any]:
         node_id = f"{parent_id}/{node.name}"
+        rel_path = f"{rel_prefix}/{node.name}" if rel_prefix else node.name
         if node.kind not in NODES:
             self.diags.error("VSL-SEM-012", f"Unknown node kind '{node.kind}'.", node.span)
 
-        props = self._eval_declarations(node, node.declarations, inherited=inherited, rules=rules)
+        props = self._eval_declarations(node, node.declarations, inherited=inherited, rules=rules, ref_box=ref_box)
         child_inherited = dict(inherited)
         for k, v in props.items():
             if k in PROPERTIES and PROPERTIES[k].inheritable:
                 child_inherited[k] = v
 
+        sz = props.get("size")
+        child_box = (float(sz[0]), float(sz[1])) if isinstance(sz, list) and len(sz) == 2 else ref_box
+
         children: List[Dict[str, Any]] = []
         for c in node.children:
-            children.append(self._compile_node(node_id, c, rules, child_inherited))
+            children.append(
+                self._compile_node(
+                    node_id,
+                    c,
+                    rules,
+                    child_inherited,
+                    ref_box=child_box,
+                    rel_prefix=rel_path,
+                    path_index=path_index,
+                    leaf_index=leaf_index,
+                )
+            )
 
-        return {
+        compiled = {
             "id": node_id,
             "kind": node.kind,
             "name": node.name,
@@ -351,31 +425,61 @@ class Compiler:
             "children": children,
             "span": node.span.to_dict() if node.span else None,
         }
+        path_index[rel_path] = (compiled, ref_box)
+        leaf_index.setdefault(node.name, []).append((rel_path, compiled, ref_box))
+        return compiled
 
     def _compile_track(
         self,
         scene_id: str,
         track: TrackNode,
-        node_index: Dict[str, Dict[str, Any]],
+        path_index: Dict[str, Tuple[Dict[str, Any], Tuple[float, float]]],
+        leaf_index: Dict[str, List[Tuple[str, Dict[str, Any], Tuple[float, float]]]],
     ) -> Optional[Dict[str, Any]]:
         parts = track.target.parts
         if len(parts) < 2:
             self.diags.error(
                 "VSL-ANIM-002",
-                f"Track target '{track.target.dotted}' must be `<node>.<property>`.",
+                f"Track target '{track.target.dotted}' must be `<node>.<property>` or `<group>.<node>.<property>`.",
                 track.target.span,
             )
             return None
 
-        node_name, prop_name = parts[0], parts[-1]
-        if node_name not in node_index:
-            self.diags.error(
-                "VSL-ANIM-003",
-                f"Track target node '{node_name}' not found in scene '{scene_id}'.",
-                track.target.span,
-                related_target=track.target.dotted,
-            )
-            return None
+        prop_name = parts[-1]
+        if len(parts) > 2:
+            rel_target = "/".join(parts[:-1])
+            if rel_target not in path_index:
+                self.diags.error(
+                    "VSL-ANIM-003",
+                    f"Scoped track target node '{rel_target}' not found in scene '{scene_id}'.",
+                    track.target.span,
+                    related_target=track.target.dotted,
+                )
+                return None
+            resolved_node = rel_target
+            _, parent_box = path_index[rel_target]
+        else:
+            leaf_name = parts[0]
+            matches = leaf_index.get(leaf_name, [])
+            if not matches:
+                self.diags.error(
+                    "VSL-ANIM-003",
+                    f"Track target node '{leaf_name}' not found in scene '{scene_id}'.",
+                    track.target.span,
+                    related_target=track.target.dotted,
+                )
+                return None
+            if len(matches) > 1:
+                candidates = ", ".join(m[0].replace("/", ".") for m in matches)
+                self.diags.error(
+                    "VSL-ANIM-008",
+                    f"Ambiguous track target '{leaf_name}' matches {len(matches)} nodes in scene '{scene_id}' ({candidates}).",
+                    track.target.span,
+                    related_target=track.target.dotted,
+                    suggested_repair=f"Qualify with parent scope, e.g. `track {matches[0][0].replace('/', '.')}.{prop_name}`.",
+                )
+                return None
+            resolved_node, _, parent_box = matches[0]
 
         prop_spec = PROPERTIES.get(prop_name)
         if prop_spec is None:
@@ -411,15 +515,15 @@ class Compiler:
             seen_times.add(rt.seconds)
 
             easing = kf.easing or "linear"
-            if easing not in KNOWN_EASINGS:
+            if not _is_valid_easing(easing):
                 self.diags.error(
                     "VSL-ANIM-007",
-                    f"Unknown easing '{easing}'. Valid: {', '.join(KNOWN_EASINGS)}.",
+                    f"Unknown or invalid easing '{easing}'. Expected a preset ({', '.join(KNOWN_EASINGS)}) or cubic-bezier(x1, y1, x2, y2) with x1, x2 in [0, 1].",
                     kf.span,
                 )
                 easing = "linear"
 
-            val = self._eval_property_value(prop_name, kf.values, kf.span)
+            val = self._eval_property_value(prop_name, kf.values, kf.span, ref_box=parent_box)
             compiled_keys.append({
                 "time": rt.to_dict(),
                 "value": val,
@@ -427,9 +531,10 @@ class Compiler:
             })
 
         compiled_keys.sort(key=lambda k: Fraction(k["time"]["num"], k["time"]["den"]))
+        canonical_target = f"{resolved_node}.{prop_name}"
         return {
-            "target": track.target.dotted,
-            "node": node_name,
+            "target": canonical_target,
+            "node": resolved_node,
             "property": prop_name,
             "keys": compiled_keys,
         }
@@ -441,6 +546,8 @@ class Compiler:
         *,
         inherited: Dict[str, Any],
         rules: Optional[List[RuleNode]] = None,
+        ref_box: Tuple[float, float] = (1920.0, 1080.0),
+        allow_percent_size: bool = True,
     ) -> Dict[str, Any]:
         # Cascade: default < inherited < rules (type < .class < #id, source order) < explicit
         result: Dict[str, Any] = {}
@@ -478,7 +585,7 @@ class Compiler:
             matched.sort(key=lambda t: (t[0], t[1]))
             for _, _, r in matched:
                 for d in r.declarations:
-                    val = self._eval_property_value(d.name, d.values, d.span)
+                    val = self._eval_property_value(d.name, d.values, d.span, ref_box=ref_box)
                     if val is not None:
                         result[d.name] = val
 
@@ -499,7 +606,8 @@ class Compiler:
                     f"Property '{d.name}' is not standard on '{node.kind}' nodes.",
                     d.span,
                 )
-            val = self._eval_property_value(d.name, d.values, d.span)
+            allow_pct = allow_percent_size or d.name != "size"
+            val = self._eval_property_value(d.name, d.values, d.span, ref_box=ref_box, allow_percent=allow_pct)
             if val is not None:
                 result[d.name] = val
 
@@ -532,7 +640,15 @@ class Compiler:
         self.diags.error("VSL-TYPE-004", "Invalid fps; expected positive number or ratio(num, den).", decl.span, expected_type="fps")
         return FrameRate(30, 1)
 
-    def _eval_property_value(self, prop_name: str, values: List[ValueExpr], span: Span) -> Any:
+    def _eval_property_value(
+        self,
+        prop_name: str,
+        values: List[ValueExpr],
+        span: Span,
+        *,
+        ref_box: Tuple[float, float] = (1920.0, 1080.0),
+        allow_percent: bool = True,
+    ) -> Any:
         ps = PROPERTIES.get(prop_name)
         if ps is None or not values:
             return None
@@ -564,22 +680,27 @@ class Compiler:
             return None
 
         if vt == "raster_pair":
-            if len(values) == 2 and all(isinstance(x, DimensionExpr) and x.unit in ("px", "%") for x in values):
-                a = float(values[0].raw)  # type: ignore[union-attr]
-                b = float(values[1].raw)  # type: ignore[union-attr]
+            allowed_units = ("px", "%") if allow_percent else ("px",)
+            if len(values) == 2 and all(isinstance(x, DimensionExpr) and x.unit in allowed_units for x in values):
+                d0: DimensionExpr = values[0]  # type: ignore[assignment]
+                d1: DimensionExpr = values[1]  # type: ignore[assignment]
+                a = RasterLength(float(d0.raw), d0.unit).resolve(ref_box[0])
+                b = RasterLength(float(d1.raw), d1.unit).resolve(ref_box[1])
                 if prop_name == "size" and (a < 0 or b < 0):
                     self.diags.error("VSL-TYPE-006", "Size dimensions must be nonnegative.", span, expected_type="raster_pair")
                 return [a, b]
-            self.diags.error("VSL-TYPE-007", f"Property '{prop_name}' expects two raster lengths (e.g. 1080px 1920px).", span, expected_type="raster_pair")
+            unit_hint = "px" if not allow_percent else "px or %"
+            self.diags.error("VSL-TYPE-007", f"Property '{prop_name}' expects two raster lengths in {unit_hint} (e.g. 1080px 1920px).", span, expected_type="raster_pair")
             return None
 
         if vt == "raster_length":
             if isinstance(v0, DimensionExpr) and v0.unit in ("px", "%"):
-                val = float(v0.raw)
+                ref_scalar = ref_box[1] if prop_name == "font-size" else min(ref_box[0], ref_box[1])
+                val = RasterLength(float(v0.raw), v0.unit).resolve(ref_scalar)
                 if ps.min_value is not None and val < ps.min_value:
                     self.diags.error("VSL-TYPE-008", f"Property '{prop_name}' must be >= {ps.min_value}.", span)
                 return val
-            self.diags.error("VSL-TYPE-009", f"Property '{prop_name}' expects raster length in px.", span, expected_type="raster_length")
+            self.diags.error("VSL-TYPE-009", f"Property '{prop_name}' expects raster length in px or %.", span, expected_type="raster_length")
             return None
 
         if vt == "world_distance":
@@ -629,7 +750,6 @@ class Compiler:
 
         if vt == "angle_or_vec3":
             if isinstance(v0, DimensionExpr) and v0.unit in ("deg", "rad"):
-                import math
                 return float(v0.raw) if v0.unit == "deg" else math.degrees(float(v0.raw))
             if isinstance(v0, CallExpr) and v0.name == "vec3":
                 return self._eval_vec3(v0)
@@ -678,30 +798,11 @@ class Compiler:
         if vt == "asset":
             if isinstance(v0, CallExpr) and v0.name == "asset" and len(v0.args) == 1 and isinstance(v0.args[0], StringExpr):
                 rel = v0.args[0].value
-                if not _is_safe_relative_asset(rel):
-                    self.diags.error(
-                        "VSL-SEC-004",
-                        f"Unsafe asset path rejected: {rel!r} (no absolute paths, '..' traversal, or remote URLs).",
-                        v0.span,
-                    )
+                locked = self._lock_asset_path(rel, v0.span, "VSL-SEC-004", warn_missing=True)
+                if locked is None:
                     return None
-                full = (self.base_dir / rel).resolve()
-                digest = _hash_file(full)
-                self.assets[rel] = {
-                    "path": rel,
-                    "resolved": str(full),
-                    "exists": full.exists(),
-                    "sha256": digest,
-                    "bytes": full.stat().st_size if full.exists() and full.is_file() else 0,
-                }
-                if not full.exists():
-                    self.diags.warning(
-                        "VSL-ASSET-001",
-                        f"Referenced asset not found on disk: {rel!r}.",
-                        v0.span,
-                        suggested_repair=f"Place the file at {rel} or update asset(\"...\").",
-                    )
-                return {"kind": "asset", "path": rel, "sha256": digest}
+                norm_rel, _, digest = locked
+                return {"kind": "asset", "path": norm_rel, "sha256": digest}
             self.diags.error("VSL-TYPE-023", f"Property '{prop_name}' expects asset(\"relative/path\").", span, expected_type="asset")
             return None
 

@@ -14,7 +14,7 @@ declaration = IDENT, ":", values, ";" ;
 track       = "track", path, "{", key, { key }, "}" ;
 path        = IDENT, { ".", IDENT } ;
 key         = "key", time, ":", values, [ easing ], ";" ;
-easing      = "ease", "(", IDENT, ")" ;
+easing      = "ease", "(", ( IDENT | "cubic-bezier", "(", NUMBER, ",", NUMBER, ",", NUMBER, ",", NUMBER, ")" ), ")" ;
 time        = NUMBER, TIME_UNIT ;
 
 values      = value, { [ "," ], value } ;

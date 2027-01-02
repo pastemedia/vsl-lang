@@ -182,8 +182,55 @@ def evaluate_track(track: Dict[str, Any], local_time: Fraction, working_color: s
     return keys[-1]["value"]
 
 
-def _apply_override_tree(nodes: List[Dict[str, Any]], node_target: str, prop: str, value: Any) -> bool:
-    """Apply animated property override by scoped path (`group/node` or `id`) or unique leaf name."""
+def _combine_additive_value(prev: Any, delta: Any, prop: str, working_color: str = "linear-srgb") -> Any:
+    """Combine two concurrent track evaluations additively under `policy: additive`."""
+    from .registry import PROPERTIES
+
+    ps = PROPERTIES.get(prop)
+    if isinstance(prev, (int, float)) and isinstance(delta, (int, float)):
+        res = float(prev) + float(delta)
+        if ps is not None:
+            if ps.min_value is not None:
+                res = max(ps.min_value, res)
+            if ps.max_value is not None:
+                res = min(ps.max_value, res)
+        return res
+    if isinstance(prev, list) and isinstance(delta, list) and len(prev) == len(delta):
+        return [
+            float(x) + float(y) if isinstance(x, (int, float)) and isinstance(y, (int, float)) else y
+            for x, y in zip(prev, delta)
+        ]
+    if isinstance(prev, dict) and isinstance(delta, dict):
+        if prev.get("kind") == "vec3" and delta.get("kind") == "vec3":
+            return {
+                "kind": "vec3",
+                "x": float(prev["x"]) + float(delta["x"]),
+                "y": float(prev["y"]) + float(delta["y"]),
+                "z": float(prev["z"]) + float(delta["z"]),
+                "unit": prev.get("unit", delta.get("unit", "")),
+            }
+        if prev.get("kind") == "color" and delta.get("kind") == "color":
+            ca = Color(prev["r"], prev["g"], prev["b"], prev["a"])
+            cb = Color(delta["r"], delta["g"], delta["b"], delta["a"])
+            if working_color == "linear-srgb":
+                la, lb = ca.to_linear(), cb.to_linear()
+                return Color.from_linear(
+                    min(1.0, la[0] + lb[0]),
+                    min(1.0, la[1] + lb[1]),
+                    min(1.0, la[2] + lb[2]),
+                    min(1.0, max(la[3], lb[3])),
+                ).to_dict()
+            return Color(
+                min(1.0, ca.r + cb.r),
+                min(1.0, ca.g + cb.g),
+                min(1.0, ca.b + cb.b),
+                min(1.0, max(ca.a, cb.a)),
+            ).to_dict()
+    return delta
+
+
+def _resolve_override_node(nodes: List[Dict[str, Any]], node_target: str) -> Optional[Dict[str, Any]]:
+    """Locate target node by scoped path (`group/node`), exact ID, or leaf name."""
     if "/" in node_target:
         parts = [p for p in node_target.split("/") if p]
         cur_list = nodes
@@ -191,29 +238,23 @@ def _apply_override_tree(nodes: List[Dict[str, Any]], node_target: str, prop: st
         for part in parts:
             found = next((n for n in cur_list if n.get("name") == part or n.get("id") == part), None)
             if found is None:
-                return False
+                return None
             cur_list = found.get("children", [])
-        if found is not None:
-            found["properties"][prop] = value
-            return True
-        return False
+        return found
 
-    # Prefer exact node ID match first
     matches: List[Dict[str, Any]] = []
 
-    def collect(lst: List[Dict[str, Any]]) -> None:
+    def collect_id(lst: List[Dict[str, Any]]) -> None:
         for n in lst:
             if n.get("id") == node_target:
                 matches.append(n)
             if n.get("children"):
-                collect(n["children"])
+                collect_id(n["children"])
 
-    collect(nodes)
+    collect_id(nodes)
     if matches:
-        matches[0]["properties"][prop] = value
-        return True
+        return matches[0]
 
-    # Fallback: match by local name (only first match in DFS if unambiguous or top-level first)
     def collect_name(lst: List[Dict[str, Any]]) -> None:
         for n in lst:
             if n.get("name") == node_target:
@@ -222,10 +263,31 @@ def _apply_override_tree(nodes: List[Dict[str, Any]], node_target: str, prop: st
                 collect_name(n["children"])
 
     collect_name(nodes)
-    if matches:
-        matches[0]["properties"][prop] = value
-        return True
-    return False
+    return matches[0] if matches else None
+
+
+def _apply_override_tree(
+    nodes: List[Dict[str, Any]],
+    node_target: str,
+    prop: str,
+    value: Any,
+    *,
+    additive: bool = False,
+    written_channels: Optional[set[Tuple[str, str]]] = None,
+    working_color: str = "linear-srgb",
+) -> bool:
+    """Apply animated property override by scoped path (`group/node` or `id`) or unique leaf name."""
+    found = _resolve_override_node(nodes, node_target)
+    if found is None:
+        return False
+    chan_key = (str(found.get("id", node_target)), prop)
+    if additive and written_channels is not None and chan_key in written_channels and prop in found["properties"]:
+        found["properties"][prop] = _combine_additive_value(found["properties"][prop], value, prop, working_color=working_color)
+    else:
+        found["properties"][prop] = value
+    if written_channels is not None:
+        written_channels.add(chan_key)
+    return True
 
 
 def evaluate_frame_state(vir: Dict[str, Any], frame_index: int) -> Dict[str, Any]:
@@ -239,6 +301,7 @@ def evaluate_frame_state(vir: Dict[str, Any], frame_index: int) -> Dict[str, Any
     fps = FrameRate(proj["fps"]["num"], proj["fps"]["den"])
     t = fps.frame_time(frame_index)
     working_color = proj.get("workingColor", "linear-srgb")
+    additive = proj.get("policy") == "additive"
 
     active_scenes: List[Dict[str, Any]] = []
     for scene in vir.get("scenes", []):
@@ -247,10 +310,19 @@ def evaluate_frame_state(vir: Dict[str, Any], frame_index: int) -> Dict[str, Any
         if s_start <= t < s_end:
             local_t = t - s_start
             nodes_copy = copy.deepcopy(scene["nodes"])
+            written_channels: set[Tuple[str, str]] = set()
             for tr in scene.get("tracks", []):
                 val = evaluate_track(tr, local_t, working_color=working_color)
                 if val is not None:
-                    _apply_override_tree(nodes_copy, tr["node"], tr["property"], val)
+                    _apply_override_tree(
+                        nodes_copy,
+                        tr["node"],
+                        tr["property"],
+                        val,
+                        additive=additive,
+                        written_channels=written_channels,
+                        working_color=working_color,
+                    )
             active_scenes.append({
                 "id": scene["id"],
                 "name": scene["name"],
